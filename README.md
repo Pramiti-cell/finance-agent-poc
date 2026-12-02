@@ -76,7 +76,17 @@ This PoC tackles three questions from that brief:
 | **Competency: 3 strategies × 300 simulated futures** | **Quarter-on-quarter trends** |
 | ![Competency strategies](docs/images/competency-strategies.png) | ![Trends](docs/images/trends.png) |
 
+| **Ask the decision agent (chat + tool calling)** | **Quality KPIs (Foundry-style evaluation)** |
+|---|---|
+| ![Decision agent](docs/images/decision-agent.png) | ![Quality KPIs](docs/images/quality-kpis.png) |
+
+**Agent trace: every step of the multi-agent run is logged and auditable**
+
 ![Agent trace](docs/images/agent-trace.png)
+
+**Historic patterns the agents learn from: outsourcing mix, skill demand, attrition by role family**
+
+![Trend detail](docs/images/trends-detail.png)
 
 ## Architecture
 
