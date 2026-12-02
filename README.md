@@ -1,56 +1,177 @@
-# Workforce Investment Insights Agent (PoC)
+# 📊 Workforce Investment Insights: an Agentic AI PoC for Finance
 
-A multi-agent AI proof of concept that prepares a Finance team's quarter-on-quarter investment plan.
-It covers three decisions:
+**A multi-agent AI system that helps a Finance team decide quarter-on-quarter workforce investments:
+salary hikes, insourcing vs outsourcing, and competency development. It reads policies, investor decks
+and Excel models, predicts outcomes with machine learning, checks company rules, and answers the CFO's
+questions with a cited decision.**
 
-1. **Insourcing vs outsourcing:** what share of each role family to outsource next quarter.
-2. **Competency development:** invest more in future skills, or play conservative?
-3. **Salary hikes + new-joiner bands:** cut because of AI trends and risk attrition, or be liberal?
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
+![XGBoost](https://img.shields.io/badge/ML-XGBoost%20%2B%20SHAP-EB5E28)
+![RAG](https://img.shields.io/badge/RAG-ChromaDB%20hybrid%20search-6A4CE2)
+![Agents](https://img.shields.io/badge/Agents-multi--agent%20%2B%20function%20calling-00B894)
+![Streamlit](https://img.shields.io/badge/UI-Streamlit-FF4B4B?logo=streamlit&logoColor=white)
+![LLM](https://img.shields.io/badge/LLM-Ollama%20%7C%20any%20OpenAI--compatible-555)
 
-A supervisor agent coordinates three specialist agents. Each one reads policies, decks and Excel
-models via hybrid RAG (verifying every extracted number), simulates options with an XGBoost model and
-Monte Carlo, optimises within policy and budget, checks Drools-style rules, and writes a cited memo.
-Results appear on a dashboard with Foundry-style quality KPIs.
+![Portfolio overview](docs/images/portfolio.png)
 
-A **decision agent** lets the CFO ask questions in plain English ("Should we cut QA hikes to 1%?"):
-the LLM chooses from 8 tools (plan data, simulations, document search, re-planning with a new budget)
-and answers with a decision, reasons, risks and sources, with every number checked against tool results.
+---
 
-Built only with free, open-source tools, as stand-ins for the planned Microsoft stack
-(Power Platform, Azure AI Search, Document Intelligence, Azure OpenAI, Power BI, AI Foundry).
+## The problem
 
-**Start here → [GUIDE.md](GUIDE.md)**: a 2-day step-by-step plan, the concepts explained simply,
-and interview preparation.
+Finance teams must decide every quarter **where to invest in the workforce**, but the evidence is scattered
+across policy PDFs, P&L and EBITDA statements, Excel models and investor presentations. Reading it manually
+is slow and error-prone, and the market (especially AI-driven skill demand) moves faster than the planning cycle.
 
-## Quick start
+This PoC tackles three questions from that brief:
 
-```bash
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env                                   # Windows: copy .env.example .env
-python run_pipeline.py                                 # ~30 seconds, works offline
-streamlit run dashboard/app.py                         # opens the dashboard on port 8501
-bash setup_llm.sh                                      # free local LLM for the decision agent (one time)
-python chat.py                                         # talk to the decision agent in the terminal
+| # | Decision | The question |
+|---|---|---|
+| 1 | **Insourcing vs outsourcing** | What share of each role family's capacity should be outsourced next quarter? |
+| 2 | **Competency development** | Invest more in emerging skills to be future-ready, or play conservative for current business? |
+| 3 | **Salary hikes & new-joiner bands** | Cut hikes because of AI trends and risk attrition, or be liberal? How should new-joiner bands move? |
+
+## What it does
+
+- **Reads unstructured documents.** It parses PDFs, PowerPoint (including slide tables) and Excel, then uses
+  hybrid semantic + keyword search to extract 16 policy facts (hike floor/cap, outsourcing limits,
+  budget rules…). **Each extracted number is verified against its source text**, so a hallucinated
+  value is rejected.
+- **Predicts outcomes with ML.** Three XGBoost models, trained on 8 quarters of history: attrition
+  (classifier), delivery quality vs outsourcing (regressor), and margin uplift from training spend
+  (regressor). Monte Carlo simulation turns predictions into P10–P90 ranges.
+- **Plans with a multi-agent system.** A **supervisor agent** runs three specialist agents and passes
+  results between them (salary hikes feed next quarter's in-house cost in the sourcing model). It checks
+  the combined plan against the EBITDA margin promised to investors.
+- **Governs with rules.** Business rules live in editable YAML (Drools-style), and every finding cites
+  the policy clause behind it.
+- **Answers questions as a decision agent.** The CFO asks in plain English. The LLM picks from 8 tools
+  (simulations, document search, re-planning with a new budget) via **function calling** and replies with
+  *Decision / Why / Risks / Sources*. Guardrails check every number against the tool results.
+- **Measures quality.** KPIs modelled on Azure AI Foundry evaluations: groundedness/hallucination,
+  citation accuracy, retrieval Hit@3, extraction accuracy, false positives/negatives, and R².
+
+## Key results (synthetic data)
+
+| Decision | What the agents recommended |
+|---|---|
+| Salary hikes | Differentiated by skill demand: **14.5%** for AI/ML (near market), **2–2.5%** for QA and IT Support, where AI automation means only 40–50% of leavers are replaced |
+| New-joiner bands | Midpoints follow the market only for in-demand roles. Flagged that **24% of current AI/ML staff would earn less than a new joiner's minimum** (salary inversion) |
+| Sourcing | Bring AI/ML and **QA back in-house** (AI tools make in-house QA cheaper than vendors); outsource more App Dev, Cloud and Support. **~₹4.2 Cr/year saving** |
+| Competency | A **balanced** strategy beats both extremes: **₹41 L** expected gain vs ₹24 L trend-chasing and ₹12 L conservative, and it stays positive in the downside case |
+| Portfolio | All plans together keep EBITDA at **18.02%** vs the 18% guidance; sourcing savings fund **26%** of the hike cost |
+
+| Quality KPI | Score |
+|---|---|
+| Extraction accuracy (16 facts from PDFs / PPT / Excel) | **100%** |
+| Retrieval Hit@3: vector-only → hybrid search | **0.81 → 0.94** |
+| Attrition model (unseen quarter) | AUC **0.77**, recall 0.54, precision 0.46 |
+| Sourcing-quality model / training-return model | R² **0.96** / **0.91** |
+| Guardrail test: injected hallucinations caught | Invented numbers and fake citations rejected; agent rewrote or fell back |
+
+## Screenshots
+
+| What-if explorer (hike vs attrition cost) | Insource vs outsource |
+|---|---|
+| ![Salary what-if](docs/images/salary-whatif.png) | ![Sourcing](docs/images/sourcing.png) |
+| **Competency: 3 strategies × 300 simulated futures** | **Quarter-on-quarter trends** |
+| ![Competency strategies](docs/images/competency-strategies.png) | ![Trends](docs/images/trends.png) |
+
+![Agent trace](docs/images/agent-trace.png)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources["📁 Documents (data lake)"]
+        P[Policy PDFs]:::u
+        M[Market benchmark PDF]:::u
+        D[Investor deck PPTX]:::u
+        X[Finance plan Excel]:::s
+        H[HR history CSV]:::s
+    end
+    P & M & D --> ING["Parse · chunk · embed<br/>+ table extraction"]
+    X & H --> WH[("SQL warehouse")]
+    ING --> VDB[("Vector + keyword index<br/>hybrid search")]
+    ING --> WH
+    WH --> ML["3 XGBoost models"]
+    subgraph Agents["🤖 Multi-agent planning"]
+        S((Supervisor)) --> C[Compensation]
+        C -- hikes --> SO[Sourcing]
+        S --> SO
+        S --> K[Competency]
+        C & SO & K --> PC[Portfolio check]
+    end
+    VDB & WH & ML --> Agents
+    PC --> UI["📊 Dashboard"]
+    UI <--> DA["💬 Decision agent<br/>LLM + 8 tools"]
+    DA --> VDB & WH & Agents
+    classDef u fill:#fde7d9,stroke:#f47230;
+    classDef s fill:#dbeafb,stroke:#257de0;
 ```
 
-## Project map
+Each specialist agent runs the same loop: **read** (RAG + LLM extraction + grounding check) → **fetch**
+(SQL) → **simulate** (XGBoost + Monte Carlo) → **optimise** (within policy and budget) → **check rules**
+(re-plan on BLOCK) → **write** a cited memo (guardrails, then self-correction, then a safe fallback).
 
-| File | What it does | Microsoft equivalent |
+## Tech stack, and how it maps to the Microsoft stack
+
+The PoC was designed for Power Platform + Azure AI and built vendor-neutral with open-source tools, so it
+runs anywhere for free. Every component maps to an Azure service:
+
+| Layer | This PoC | Azure / Microsoft equivalent |
 |---|---|---|
-| `step1_generate_data.py` | Synthetic PDFs, PowerPoint, Excel (7 sheets), HR CSVs | SharePoint / data lake landing zone |
-| `step2_ingest_documents.py` | Parse PDF/PPTX/Excel → chunk → embed; extract tables to SQL | Document Intelligence + AI Search |
-| `poc/retriever.py` | Hybrid search: vectors + keywords, fused with RRF | AI Search hybrid query |
-| `step3_train_model.py`, `poc/models.py` | 3 XGBoost models (attrition, sourcing quality, training return) + SHAP | Azure ML |
-| `poc/agents/supervisor.py` | Orchestrates the specialists, hand-offs, portfolio check, executive memo | Foundry Agent Service / Copilot Studio |
-| `poc/agents/compensation.py` | Use case 3: hikes + new-joiner bands | ″ |
-| `poc/agents/sourcing.py` | Use case 1: insource vs outsource | ″ |
-| `poc/agents/competency.py` | Use case 2: learning investment, 3 strategies | ″ |
-| `poc/decision_agent.py`, `chat.py` | Chat agent: LLM picks tools (function calling), decision + guardrails | Copilot Studio / Foundry agent with actions |
-| `setup_llm.sh` | One-command free local LLM (Ollama + qwen2.5:3b) | Azure OpenAI deployment |
-| `poc/agent_core.py`, `poc/guardrails.py` | Shared tools: grounded extraction, memo writing, hallucination checks | Foundry guardrails |
-| `config/rules_*.yaml`, `poc/rules.py` | Business rules engine | Drools |
-| `step5_evaluate.py` | Hallucination, citation, retrieval, extraction, FP/FN, R² KPIs | AI Foundry evaluations |
-| `run_pipeline.py` | Runs all steps in order | Power Automate flow |
-| `dashboard/app.py` | Dashboard: chat with the decision agent + 9 insight pages incl. quarter-on-quarter trends | Power BI / Power Apps |
-| `poc/db.py` | SQLite warehouse | Postgres |
+| Orchestration | Python pipeline + supervisor agent | Power Automate |
+| Document parsing | pypdf, python-pptx, pandas | AI Document Intelligence |
+| Search | ChromaDB (MiniLM embeddings) + TF-IDF, fused with RRF | AI Search (hybrid) |
+| LLM | Ollama (qwen2.5) or any OpenAI-compatible API | Azure OpenAI |
+| Agents | Plain-Python agents + function calling | Foundry Agent Service / Copilot Studio |
+| ML | XGBoost + SHAP | Azure Machine Learning |
+| Rules | YAML rules engine | Drools |
+| Storage | SQLite (Postgres-ready) | Azure Database for PostgreSQL |
+| Dashboard | Streamlit + Plotly | Power BI / Power Apps |
+| Evaluation | Custom KPI suite | AI Foundry evaluations |
+
+## Run it
+
+Runs in **GitHub Codespaces** (*Code → Codespaces → Create*; setup is automatic) or locally with Python 3.11+.
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+python run_pipeline.py              # generate data, ingest, train, run agents, evaluate (~30 s, no LLM needed)
+streamlit run dashboard/app.py      # open the dashboard on port 8501
+bash setup_llm.sh                   # one-time: free local LLM for the decision agent (Ollama)
+python chat.py                      # or chat with the decision agent in the terminal
+```
+
+## Project structure
+
+```
+step1_generate_data.py      synthetic company: PDFs, PowerPoint, Excel, HR data + answer key
+step2_ingest_documents.py   parse, chunk, embed; extract tables to SQL
+step3_train_model.py        3 XGBoost models with time-based validation and SHAP
+step4_run_agent.py          supervisor + 3 specialist agents
+step5_evaluate.py           quality KPIs
+poc/agents/                 supervisor, compensation, sourcing, competency agents
+poc/decision_agent.py       conversational agent: function calling over 8 tools
+poc/agent_core.py           grounded extraction, memo writing, reflection
+poc/guardrails.py           hallucination and citation checks
+poc/retriever.py            hybrid search (vectors + keywords, RRF)
+config/rules_*.yaml         business rules per decision
+dashboard/app.py            Streamlit dashboard + chat
+GUIDE.md                    step-by-step build guide and design notes
+```
+
+## Limitations and next steps
+
+- **Synthetic data:** all documents and numbers are generated for the PoC (the answer key makes accuracy measurable).
+- Market inputs come from documents; a live market-data feed would be the next integration.
+- Uniform hike per role family (no merit split by performance); simple greedy/penalty optimisers
+  (a solver such as OR-Tools would be next).
+- The local free LLM is slow on CPU and small models occasionally skip tool calls. Guardrails catch made-up
+  numbers, and larger models (or Azure OpenAI) improve reasoning.
+- Production would add authentication, PII masking before any LLM call, drift monitoring, and Power BI / Power Automate integration.
+
+---
+
+📘 **[GUIDE.md](GUIDE.md)** explains every component step by step: concepts, design decisions and trade-offs.
