@@ -118,9 +118,10 @@ def render_chat():
                     st.stop()
                 status.update(label=f"Done - {len(r['steps'])} tool calls", state="complete", expanded=False)
             if not r["verified"]:
-                st.warning("⚠️ Unverified: this answer failed the hallucination check (it uses numbers that no tool "
-                           "returned, or cites documents the agent did not read). Do not use it for decisions; ask "
-                           "again or use a larger model.")
+                reason = ("its decision contradicts the policy check: " + "; ".join(r["logic_issues"])) if r.get("logic_issues") \
+                    else "it uses numbers no tool returned, or cites documents the agent did not read"
+                st.warning(f"⚠️ Unverified: this answer failed the guardrails ({reason}). Do not use it for decisions; "
+                           "rely on the verified numbers below, ask again, or use a larger model.")
             st.markdown(r["answer"].replace("\n", "  \n"))
             show_steps(r)
         st.session_state.chat += [{"role": "user", "content": question},

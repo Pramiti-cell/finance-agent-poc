@@ -32,6 +32,7 @@ How you work:
 - ALWAYS call tools to get numbers. Never guess or invent a number.
 - Quote numbers EXACTLY as the tools return them: money stays in INR lakhs with the same decimals. Never convert to crores, never round, never do your own arithmetic.
 - Cite only chunk ids that search_documents returned in this conversation.
+- Simulation tools return a 'verdict' that already compares the option with the plan and checks policy. Base your decision on it. NEVER approve an option whose verdict says BREAKS POLICY: reject it or recommend the nearest compliant value.
 - Start with get_current_plan for the topic, then use simulate_* tools to test the option the user asks about,
   search_documents for policies or strategy, and rerun_plan_with_budget for budget what-ifs.
 - Compare the option against the agent's current plan (cost, risk, policy limits) before deciding.
@@ -229,6 +230,57 @@ def get_quarterly_trends():
     return db.load("excel_pnl_quarterly").to_dict("records")
 
 
+# ------------------------------------------------------------------------------------- verdicts
+# The tools do the analysis in plain English, so even a small LLM only has to communicate it, not reason it out.
+def _more_less(x, more="MORE", less="FEWER"):
+    return f"{abs(round(x, 1))} {more if x > 0 else less}"
+
+
+def verdict_salary(r):
+    d, l = r["extra_total_cost_vs_plan_lakhs"], r["extra_leavers_vs_plan"]
+    policy = (f"BREAKS POLICY: below the {r['policy_floor_pct']}% cost-of-living floor." if r["hike_pct"] < r["policy_floor_pct"]
+              else f"BREAKS POLICY: above the {r['policy_cap_pct']}% cap." if r["hike_pct"] > r["policy_cap_pct"]
+              else "Within policy.")
+    return (f"{r['hike_pct']}% vs plan {r['plan_hike_pct']}%: total cost (hikes + attrition) "
+            f"{_more_less(d, 'lakhs HIGHER', 'lakhs LOWER')} than the plan, {_more_less(l)} expected leavers, "
+            f"predicted attrition {r['predicted_attrition_pct']}%. {policy}")
+
+
+def verdict_outsourcing(r):
+    breaks = []
+    if r["outsource_pct"] > r["policy_max_outsource_pct"]:
+        breaks.append(f"above the {r['policy_max_outsource_pct']}% outsourcing limit")
+    if abs(r["outsource_pct"] - r["current_outsource_pct"]) > r["policy_max_change_pp_per_quarter"]:
+        breaks.append(f"a move of more than {r['policy_max_change_pp_per_quarter']} points in one quarter")
+    if r["predicted_quality"] < r["quality_floor"]:
+        breaks.append(f"predicted quality below the {r['quality_floor']} floor")
+    policy = "BREAKS POLICY: " + "; ".join(breaks) + "." if breaks else "Within policy."
+    return (f"{r['outsource_pct']}% outsourced (today {r['current_outsource_pct']}%, plan {r['plan_outsource_pct']}%): "
+            f"predicted quality {r['predicted_quality']}, saves {r['saving_vs_today_lakhs']} lakhs vs today and "
+            f"{r['saving_vs_plan_lakhs']} lakhs vs the plan (negative = costs more). {policy}")
+
+
+def verdict_training(r):
+    policy = ("Within policy." if r["within_policy"]
+              else f"BREAKS POLICY: above the {r['policy_max_spend_lakhs']} lakh limit for one skill area.")
+    pays = "pays back within 4 quarters" if r["pays_back_in_4_quarters"] else "does NOT pay back within 4 quarters"
+    return (f"{r['spend_lakhs']} lakhs on {r['skill_area']} (plan {r['plan_spend_lakhs']}): net gain "
+            f"{r['net_gain_lakhs']} lakhs vs {r['plan_net_gain_lakhs']} for the plan, ROI {r['roi_pct']}%, {pays}. {policy}")
+
+
+def verdict_rerun(r):
+    n, c = r["new_plan"], r["current_plan"]
+    att_now = float(db.load("comp_summary").total_attrition_cost_lakhs.iloc[0])
+    return (f"Salary budget {n['salary_budget_lakhs']} lakhs: hike cost {n['total_hike_cost_lakhs']} vs "
+            f"{c['salary_hike_cost_lakhs']} lakhs today; expected leavers {n['expected_leavers']} vs {c['expected_leavers']}; "
+            f"attrition cost {n['attrition_cost_lakhs']} vs {round(att_now, 1)} lakhs; projected EBITDA "
+            f"{n['projected_ebitda_margin_pct']}% vs {c['projected_ebitda_margin_pct']}%.")
+
+
+VERDICTS = {"simulate_salary_hike": verdict_salary, "simulate_outsourcing": verdict_outsourcing,
+            "simulate_training_spend": verdict_training, "rerun_plan_with_budget": verdict_rerun}
+
+
 IMPLEMENTATIONS = {f.__name__: f for f in (get_current_plan, simulate_salary_hike, simulate_outsourcing,
                                             simulate_training_spend, rerun_plan_with_budget, search_documents,
                                             check_policy_rules, get_quarterly_trends)}
@@ -237,7 +289,10 @@ IMPLEMENTATIONS = {f.__name__: f for f in (get_current_plan, simulate_salary_hik
 def run_tool(name, arguments):
     try:
         args = json.loads(arguments) if isinstance(arguments, str) else (arguments or {})
-        return IMPLEMENTATIONS[name](**args)
+        result = IMPLEMENTATIONS[name](**args)
+        if name in VERDICTS:
+            result = {"verdict": VERDICTS[name](result)} | result      # verdict first, so the model reads it first
+        return result
     except Exception as e:                    # tell the LLM what went wrong so it can fix its call
         return {"error": f"{type(e).__name__}: {e}"}
 
@@ -341,6 +396,18 @@ def _loop(messages, steps, state, on_step, max_steps, nudges_left):
     return text or "I could not finish within the step limit. Please ask a narrower question."
 
 
+APPROVE_WORDS = {"approve", "approved", "yes", "accept", "proceed", "go"}
+
+
+def _logic_issues(text, steps):
+    """LOGIC GUARDRAIL: the decision must not approve an option the tools flagged as breaking policy."""
+    m = re.search(r"decision\W*\s*([a-z]+)", text.lower())
+    if not m or m.group(1) not in APPROVE_WORDS:
+        return []
+    return [f"approves an option that breaks policy ({s['result']['verdict']})" for s in steps
+            if isinstance(s["result"], dict) and "BREAKS POLICY" in s["result"].get("verdict", "")]
+
+
 def _check(text, state, question):
     """GUARDRAILS: numbers must come from tool results; citations must be chunks the agent actually retrieved."""
     g, unsupported = guardrails.groundedness(text, state["evidence"] + "\n" + question)
@@ -357,24 +424,33 @@ def ask(question, history=None, on_step=None):
     _run_first_lookups(question, messages, steps, state, on_step)     # real data before any reasoning
     text = _loop(messages, steps, state, on_step, MAX_STEPS, nudges_left=0)
     g, unsupported, c_score, cited = _check(text, state, question)
+    issues = _logic_issues(text, steps)
 
     retries = 0
-    while steps and (g < 0.9 or c_score < 1.0) and retries < 2:   # reflection: fix the answer with feedback
+    while steps and (g < 0.9 or c_score < 1.0 or issues) and retries < 2:   # reflection: fix with feedback
         retries += 1
+        problems = []
+        if unsupported:
+            problems.append(f"these numbers are not in any tool result: {unsupported}")
+        bad = [x for x in cited if x not in state["chunks"]]
+        if bad:
+            problems.append(f"you cited documents you did not retrieve: {bad}")
+        if issues:
+            problems.append("your decision " + "; ".join(issues) + ". You must reject it or recommend a compliant value")
         messages += [{"role": "assistant", "content": text}, {"role": "user", "content": (
-            f"Review failed. These numbers are not in any tool result: {unsupported}. Citations to documents you did "
-            f"not retrieve with search_documents: {[x for x in cited if x not in state['chunks']]}. Call more tools if "
-            "you need them, then rewrite the answer using only numbers from the tool results.")}]
+            "Review failed: " + " | ".join(problems) + ". Rewrite the answer using the tool verdicts and only numbers "
+            "from the tool results.")}]
         retry = _loop(messages, steps, state, on_step, 3, nudges_left=0)
         g2, un2, c2, cited2 = _check(retry, state, question)
-        if (g2, c2) >= (g, c_score):
-            text, g, unsupported, c_score, cited = retry, g2, un2, c2, cited2
+        issues2 = _logic_issues(retry, steps)
+        if (not issues2, g2, c2) >= (not issues, g, c_score):
+            text, g, unsupported, c_score, cited, issues = retry, g2, un2, c2, cited2, issues2
 
     draft = None
     if not steps:                                     # never used a tool -> refuse to present guesses as a decision
         draft, text = text, NO_TOOLS_ANSWER
         g, unsupported, c_score, cited = 0.0, unsupported, 0.0, []
-    verified = bool(steps) and g >= 0.9 and c_score >= 1.0
+    verified = bool(steps) and g >= 0.9 and c_score >= 1.0 and not issues
     return {"answer": text, "steps": steps, "groundedness": g, "unsupported_numbers": unsupported,
-            "citation_accuracy": c_score, "citations": cited, "verified": verified, "unverified_draft": draft,
+            "citation_accuracy": c_score, "citations": cited, "verified": verified, "logic_issues": issues, "unverified_draft": draft,
             "llm": llm.model_name()}

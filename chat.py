@@ -21,7 +21,8 @@ if __name__ == "__main__":
             break
         r = decision_agent.ask(q, history, on_step=lambda s: print(f"   {'📥 auto ' if s.get('auto') else '🔧 agent'} {s['tool']}({s['arguments']})"))
         if not r["verified"]:
-            print("\n   ⚠️  UNVERIFIED: this answer failed the hallucination check - do not rely on it.")
+            print("\n   ⚠️  UNVERIFIED: this answer failed the guardrails - do not rely on it."
+                  + (f" Logic problem: {r['logic_issues']}" if r.get("logic_issues") else ""))
         print(f"\nAgent:\n{r['answer']}\n")
         print(f"   [groundedness {r['groundedness']:.0%}, citations {r['citation_accuracy']:.0%}"
               + (f", unsupported numbers {r['unsupported_numbers']}" if r["unsupported_numbers"] else "") + "]\n")

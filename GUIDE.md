@@ -483,7 +483,13 @@ got the comparison backwards. The guardrails caught every case (groundedness 0%,
 made the agent robust: it runs the obvious lookups itself first (current plan, the matching simulation, the
 relevant policy), the same idea as the retrieval step in RAG. It pushes back if the model skips tools, rejects
 citations to documents it never read, and shows the verified numbers from the ML model next to every answer.
-Lesson: with small models, put determinism around the LLM and measure everything. Bigger models need less scaffolding.
+Then it got the numbers right but the logic wrong: it *approved* a 1% hike while admitting 1% breaks the 2%
+policy floor. Groundedness only proves numbers are real, not that the reasoning is. So I added (a) **tool
+verdicts**: each simulation returns a plain-English conclusion ("7.1 lakhs LOWER total cost, 8.3 MORE leavers,
+BREAKS POLICY: below the 2% floor"), so the LLM communicates analysis instead of inventing it; and (b) a
+**logic guardrail**: an answer that approves a policy-breaking option is sent back, and if it still does, it is
+marked unverified. Lesson: with small models, put determinism around the LLM, check facts AND logic, and
+measure everything. Bigger models need less scaffolding.
 
 **Q: How does function calling work?**
 I send the LLM the conversation plus a JSON schema for each tool (name, description, parameters). Instead
