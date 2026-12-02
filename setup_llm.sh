@@ -5,6 +5,11 @@
 set -e
 MODEL="${1:-qwen2.5:3b}"     # small model that is good at calling tools; ~2 GB download
 
+if ! command -v zstd >/dev/null 2>&1; then
+  echo ">> Installing zstd (needed to unpack Ollama)..."
+  sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+fi
+
 if ! command -v ollama >/dev/null 2>&1; then
   echo ">> Installing Ollama..."
   curl -fsSL https://ollama.com/install.sh | sh
