@@ -74,7 +74,7 @@ def chat_with_tools(messages, tools, temperature=0.0):
     """
     client = _client()
     if client is None:
-        raise RuntimeError("No LLM configured (LLM_PROVIDER=offline). See GUIDE.md section 7.")
+        raise RuntimeError("No LLM configured (LLM_PROVIDER=offline). See docs/GUIDE.md section 7.")
     resp = client.chat.completions.create(model=model_name(), messages=messages, tools=tools,
                                           tool_choice="auto", temperature=temperature, timeout=300)
     msg = resp.choices[0].message

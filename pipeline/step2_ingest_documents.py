@@ -10,6 +10,11 @@ Rule of thumb you can say in an interview:
   * Structured numbers (tables, HR data)          -> database tables -> queried with SQL / pandas (exact)
   * Tables INSIDE documents (a PDF table, a slide table) -> extracted into SQL rows ("table extraction")
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # so 'finance_agent' can be imported
+
 import re
 import shutil
 
@@ -18,8 +23,8 @@ import pandas as pd
 from pptx import Presentation
 from pypdf import PdfReader
 
-from poc import db
-from poc.config import COLLECTION, DB_PATH, RAW_DOCS, ROLE_FAMILIES, SKILL_AREAS, VECTOR_DB
+from finance_agent import db
+from finance_agent.config import COLLECTION, DB_PATH, RAW_DOCS, ROLE_FAMILIES, SKILL_AREAS, VECTOR_DB
 
 CHUNK_CHARS = 450      # ~70-90 words per chunk
 OVERLAP_CHARS = 80     # overlap so a sentence cut at a boundary still appears whole in one chunk

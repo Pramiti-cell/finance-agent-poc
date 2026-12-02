@@ -14,8 +14,8 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from poc import db, decision_agent, llm, qa  # noqa: E402
-from poc.config import DB_PATH, DECISION_QUARTER, OUR_BU, USE_CASES  # noqa: E402
+from finance_agent import db, decision_agent, llm, qa  # noqa: E402
+from finance_agent.config import DB_PATH, DECISION_QUARTER, OUR_BU, USE_CASES  # noqa: E402
 
 # categorical palette, fixed order (validated for colour-vision deficiency); a colour always follows its entity
 PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
@@ -31,7 +31,7 @@ st.set_page_config(page_title="Investment Insights Agent", page_icon="📊", lay
 def run_pipeline():
     with st.spinner("Agents are running: reading documents, simulating scenarios, checking rules..."):
         for script in ("step4_run_agent.py", "step5_evaluate.py"):
-            subprocess.run([sys.executable, str(ROOT / script)], cwd=ROOT, check=True, capture_output=True)
+            subprocess.run([sys.executable, str(ROOT / "pipeline" / script)], cwd=ROOT, check=True, capture_output=True)
     st.cache_data.clear()
 
 
@@ -89,7 +89,7 @@ def render_chat():
     if llm.provider() == "offline":
         st.warning("The decision agent needs an LLM (its 'brain'), and none is switched on (`LLM_PROVIDER=offline`).")
         st.markdown("**Fastest way (free, local):** in the Codespace terminal run `bash setup_llm.sh`, then restart "
-                    "the dashboard. Or use a hosted API key - see GUIDE.md section 7.")
+                    "the dashboard. Or use a hosted API key - see docs/GUIDE.md section 7.")
         st.stop()
     st.session_state.setdefault("chat", [])
     cols = st.columns(len(EXAMPLES))
@@ -434,7 +434,7 @@ elif page == PAGES[5]:
 # ================================================================== 6. rules
 elif page == PAGES[6]:
     st.title("⚖️ Rules & risks")
-    st.write("Business rules live in `config/rules_*.yaml` (Drools-style) and can be edited without code changes. "
+    st.write("Business rules live in `rules/*.yaml` (Drools-style) and can be edited without code changes. "
              "Each finding cites the policy behind it.")
     f = load("rule_findings").dropna(subset=["rule_id"])
     agents = st.multiselect("Agent", sorted(f.agent.unique()), default=sorted(f.agent.unique()))
@@ -473,7 +473,7 @@ elif page == PAGES[8]:
 elif page == PAGES[9]:
     st.title("📏 Quality KPIs")
     if "kpis" not in db.tables():
-        st.warning("Run `python step5_evaluate.py` to compute KPIs.")
+        st.warning("Run `python pipeline/step5_evaluate.py` to compute KPIs.")
         st.stop()
     kp = load("kpis")
     st.dataframe(kp.assign(status=kp.status.map({"PASS": "✅ PASS", "REVIEW": "⚠️ REVIEW"}))

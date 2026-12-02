@@ -15,9 +15,9 @@ from datetime import datetime
 
 import pandas as pd
 
-from poc import agent_core, db, llm, rules
-from poc.agents import compensation, competency, sourcing
-from poc.config import DECISION_QUARTER
+from finance_agent import agent_core, db, llm, rules
+from finance_agent.agents import compensation, competency, sourcing
+from finance_agent.config import DECISION_QUARTER
 
 AGENT = "supervisor"
 EXEC_DECISION = (f"Portfolio investment plan for {DECISION_QUARTER}: salary hikes and bands, sourcing mix, and "

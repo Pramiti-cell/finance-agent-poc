@@ -3,15 +3,15 @@ Talk to the decision agent in the terminal.
 
     python chat.py
 
-Needs an LLM: run `bash setup_llm.sh` once (free, local), or set an API in .env (GUIDE.md section 7).
+Needs an LLM: run `bash setup_llm.sh` once (free, local), or set an API in .env (docs/GUIDE.md section 7).
 """
 import json
 
-from poc import decision_agent, llm
+from finance_agent import decision_agent, llm
 
 if __name__ == "__main__":
     if llm.provider() == "offline":
-        raise SystemExit("No LLM switched on. Run:  bash setup_llm.sh   (or see GUIDE.md section 7)")
+        raise SystemExit("No LLM switched on. Run:  bash setup_llm.sh   (or see docs/GUIDE.md section 7)")
     print(f"Decision agent ready (LLM: {llm.model_name()}). Ask a question, or type 'exit'.")
     print("Try: Should we cut QA & Testing hikes to 1% to save money?\n")
     history = []

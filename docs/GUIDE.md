@@ -25,11 +25,11 @@ It covers **all three use cases** from the problem statement:
 
 | Use case | Specialist agent | The question it answers |
 |---|---|---|
-| 1. Insourcing vs outsourcing | `poc/agents/sourcing.py` | What share of each role family's capacity should we outsource next quarter? |
-| 2. Competency development | `poc/agents/competency.py` | Invest more in future skills or play conservative, and how should the learning budget be split? |
-| 3. Salary hikes + new-joiner bands | `poc/agents/compensation.py` | Cut hikes because of AI trends and risk attrition, or be liberal? How should new-joiner bands move? |
+| 1. Insourcing vs outsourcing | `finance_agent/agents/sourcing.py` | What share of each role family's capacity should we outsource next quarter? |
+| 2. Competency development | `finance_agent/agents/competency.py` | Invest more in future skills or play conservative, and how should the learning budget be split? |
+| 3. Salary hikes + new-joiner bands | `finance_agent/agents/compensation.py` | Cut hikes because of AI trends and risk attrition, or be liberal? How should new-joiner bands move? |
 
-A **supervisor agent** (`poc/agents/supervisor.py`) runs the three specialists, passes results between
+A **supervisor agent** (`finance_agent/agents/supervisor.py`) runs the three specialists, passes results between
 them (the sourcing agent needs the hikes the compensation agent just chose), checks the combined plan
 against the EBITDA promised to investors, and writes an executive memo for the CFO.
 
@@ -67,7 +67,7 @@ flowchart LR
 
 **Two kinds of agents work together:**
 
-| | Planning agents (`poc/agents/`) | Decision agent (`poc/decision_agent.py`) |
+| | Planning agents (`finance_agent/agents/`) | Decision agent (`finance_agent/decision_agent.py`) |
 |---|---|---|
 | What it is | Supervisor + 3 specialists that prepare the quarter's plan | The agent the CFO **talks to** (dashboard page "🤖 Ask the decision agent", or `python chat.py`) |
 | How it decides what to do | A fixed, auditable plan (plan-and-execute) | **The LLM chooses which tools to call**, in what order, until it can answer (function calling / ReAct) |
@@ -115,13 +115,13 @@ service, and I swapped X to prove it."*
 | Power Automate (orchestration) | `run_pipeline.py` + the supervisor agent | Runs steps in order, stops on failure, re-runnable |
 | AI Document Intelligence | `pypdf` (PDF), `python-pptx` (PowerPoint), `pandas` (Excel/CSV), regex table extraction | Same output: text per page/slide + structured tables |
 | AI Search (semantic similarity) | **ChromaDB** embeddings + TF-IDF keywords, fused with RRF (**hybrid search**) | Same technique Azure AI Search calls "hybrid search" |
-| Copilot / Foundry agents | `poc/agents/*.py` (plain Python, no framework) | You see every step. Frameworks hide this |
+| Copilot / Foundry agents | `finance_agent/agents/*.py` (plain Python, no framework) | You see every step. Frameworks hide this |
 | GPT-5.x | **Ollama** (local Llama 3.2), any OpenAI-compatible API, or offline mode | Same API format (OpenAI chat completions) |
-| Drools | `config/rules_*.yaml` + `poc/rules.py` | Same idea: rules kept out of code, when/then |
+| Drools | `rules/*.yaml` + `finance_agent/rules.py` | Same idea: rules kept out of code, when/then |
 | XGBoost | **XGBoost** (the real one), 3 models | Identical |
-| Postgres | SQLite | Same SQL; one-line swap (see `poc/db.py`) |
+| Postgres | SQLite | Same SQL; one-line swap (see `finance_agent/db.py`) |
 | Power BI / Power Apps dashboard | **Streamlit** + Plotly, 9 pages | Interactive web dashboard in Python |
-| AI Foundry KPIs | `step5_evaluate.py` | Same metrics: groundedness, citations, retrieval, FP/FN |
+| AI Foundry KPIs | `pipeline/step5_evaluate.py` | Same metrics: groundedness, citations, retrieval, FP/FN |
 
 ---
 
@@ -188,31 +188,31 @@ Read this once before Day 1. Each concept points to where you'll see it.
 
 | Concept | Plain English | Where |
 |---|---|---|
-| **LLM** | A model that predicts the next word. Very good at reading and writing language; **bad at arithmetic and at knowing your private data**. | `poc/llm.py` |
+| **LLM** | A model that predicts the next word. Very good at reading and writing language; **bad at arithmetic and at knowing your private data**. | `finance_agent/llm.py` |
 | **Embedding** | Turning text into a list of numbers (here 384) so that texts with similar *meaning* have similar numbers. | step 2 |
 | **Vector database** | Stores embeddings and quickly finds the closest ones to a query. | ChromaDB, `data/vector_db` |
-| **Semantic search** | Search by meaning: "pay rise floor" finds "minimum annual increase of 2.0%". | `poc/retriever.py` |
-| **Keyword search (TF-IDF)** | Classic search by exact words; rare words like "EBITDA" count more. Good where meaning search is fuzzy. | `poc/retriever.py` |
-| **Hybrid search + RRF** | Run both searches and merge their rankings: score = Σ 1/(60 + rank). Gets the best of both. | `poc/retriever.py` |
+| **Semantic search** | Search by meaning: "pay rise floor" finds "minimum annual increase of 2.0%". | `finance_agent/retriever.py` |
+| **Keyword search (TF-IDF)** | Classic search by exact words; rare words like "EBITDA" count more. Good where meaning search is fuzzy. | `finance_agent/retriever.py` |
+| **Hybrid search + RRF** | Run both searches and merge their rankings: score = Σ 1/(60 + rank). Gets the best of both. | `finance_agent/retriever.py` |
 | **Chunking** | Cutting documents into small pieces (~80 words) so search returns precise passages. | step 2 |
 | **Table extraction** | Turning a table inside a PDF/slide into database rows. | step 2 |
-| **RAG** | Search first, then give the found chunks to the LLM and tell it to answer *only from them*. | `poc/qa.py` |
+| **RAG** | Search first, then give the found chunks to the LLM and tell it to answer *only from them*. | `finance_agent/qa.py` |
 | **Citation** | Every chunk has an id like `[HR_Compensation_Policy_FY27#p2-c5]` or `[Investor_Presentation_Q4_FY26#s3-c3]` (s = slide). | everywhere |
-| **Hallucination** | The LLM states something not in its sources (e.g. invents a number). | `poc/guardrails.py` |
-| **Guardrail** | Code that checks LLM output before it's trusted: every number must exist in the sources, every citation must be real. | `poc/guardrails.py` |
-| **AI agent** | A program that pursues a **goal** by running **steps** and calling **tools** (search, SQL, ML, rules), keeping a **trace**, checking its own work, and retrying on failure. | `poc/agents/` |
-| **Tool** | A normal function the agent calls. The LLM never does maths: tools do. | `poc/agent_core.py` |
-| **Multi-agent / supervisor pattern** | One supervisor splits the job across specialist agents and combines their results; agents pass outputs to each other (hand-off). | `poc/agents/supervisor.py` |
+| **Hallucination** | The LLM states something not in its sources (e.g. invents a number). | `finance_agent/guardrails.py` |
+| **Guardrail** | Code that checks LLM output before it's trusted: every number must exist in the sources, every citation must be real. | `finance_agent/guardrails.py` |
+| **AI agent** | A program that pursues a **goal** by running **steps** and calling **tools** (search, SQL, ML, rules), keeping a **trace**, checking its own work, and retrying on failure. | `finance_agent/agents/` |
+| **Tool** | A normal function the agent calls. The LLM never does maths: tools do. | `finance_agent/agent_core.py` |
+| **Multi-agent / supervisor pattern** | One supervisor splits the job across specialist agents and combines their results; agents pass outputs to each other (hand-off). | `finance_agent/agents/supervisor.py` |
 | **Plan-and-execute vs autonomous** | Ours follows a fixed plan (auditable, which finance needs). An autonomous agent lets the LLM pick the next tool each turn. | section 8 |
-| **Reflection / self-correction** | The agent checks its result and retries with feedback (a BLOCK rule → re-plan; a memo failing guardrails → rewrite). | `poc/agent_core.py` |
+| **Reflection / self-correction** | The agent checks its result and retries with feedback (a BLOCK rule → re-plan; a memo failing guardrails → rewrite). | `finance_agent/agent_core.py` |
 | **XGBoost** | Hundreds of small decision trees, each fixing the previous trees' mistakes. The best default for tabular business data. | step 3 |
-| **Classifier vs regressor** | A classifier predicts a yes/no probability (will this person leave?). A regressor predicts a number (quality score, ₹ return). We use both. | `poc/models.py` |
+| **Classifier vs regressor** | A classifier predicts a yes/no probability (will this person leave?). A regressor predicts a number (quality score, ₹ return). We use both. | `finance_agent/models.py` |
 | **SHAP** | Explains *why* the model predicted something: how much each feature pushed it up or down. | step 3 |
 | **Precision / recall / FP / FN** | Classifier quality. FP = false alarm, FN = missed leaver. | step 3, step 5 |
 | **MAE / R²** | Regressor quality. MAE = average error in the target's units; R² = share of variation explained (1.0 = perfect). | step 3, step 5 |
 | **Monte Carlo** | Simulate hundreds of possible futures with random draws, then report the range (P10 to P90). | every agent |
 | **Diminishing returns** | Each extra rupee earns less than the one before, so the best plan spreads money out. | competency agent |
-| **Rules engine** | Business rules (if X then flag Y) in config files the business can edit, separate from code. Drools is the Java enterprise version. | `config/rules_*.yaml` |
+| **Rules engine** | Business rules (if X then flag Y) in config files the business can edit, separate from code. Drools is the Java enterprise version. | `rules/*.yaml` |
 
 ---
 
@@ -222,8 +222,8 @@ Read this once before Day 1. Each concept points to where you'll see it.
 - Do section 3. Run `python run_pipeline.py` and read the console output top to bottom.
 - Open the dashboard and click through all 9 pages. Don't try to understand everything yet.
 
-### 10:00–11:00: Step 1, the data (`step1_generate_data.py`)
-**Run:** `python step1_generate_data.py`
+### 10:00–11:00: Step 1, the data (`pipeline/step1_generate_data.py`)
+**Run:** `python pipeline/step1_generate_data.py`
 **Look:** open `data/raw_docs/`: 6 PDFs, 1 PowerPoint, 1 Excel workbook (7 sheets), 2 CSVs.
 
 | Document | Feeds which agent |
@@ -245,8 +245,8 @@ Read this once before Day 1. Each concept points to where you'll see it.
 **Try:** change `"hike_budget_pct_of_payroll": 7.0` to `5.0`, rerun `python run_pipeline.py`, and see the
 hikes tighten. (Change it back afterwards.)
 
-### 11:00–13:00: Step 2, ingestion and hybrid search (`step2_ingest_documents.py`, `poc/retriever.py`)
-**Run:** `python step2_ingest_documents.py`
+### 11:00–13:00: Step 2, ingestion and hybrid search (`pipeline/step2_ingest_documents.py`, `finance_agent/retriever.py`)
+**Run:** `python pipeline/step2_ingest_documents.py`
 **Understand:**
 - PDF → text per **page**; PowerPoint → text per **slide** (including tables). Then chunks of ~450
   characters → ChromaDB embeds them.
@@ -257,7 +257,7 @@ hikes tighten. (Change it back afterwards.)
 
 **Try hybrid search yourself.** Start Python with `python` and run:
 ```python
-from poc import retriever
+from finance_agent import retriever
 for h in retriever.search("Will AI tools reduce testing effort?"):
     print(h["score"], h["id"], h["text"][:90])
 ```
@@ -266,13 +266,13 @@ Then compare vector-only vs keyword-only search:
 for h in retriever.vector_search("How much can we give to vendors?", 3): print("V", h["id"])
 for h in retriever.keyword_search("How much can we give to vendors?", 3): print("K", h["id"])
 ```
-**Key experiment (great interview story):** in `poc/retriever.py`, set `HYBRID = False`, then run
-`python step5_evaluate.py | grep Hit@3`. Vector-only search scored **0.81**; hybrid with light stemming
+**Key experiment (great interview story):** in `finance_agent/retriever.py`, set `HYBRID = False`, then run
+`python pipeline/step5_evaluate.py | grep Hit@3`. Vector-only search scored **0.81**; hybrid with light stemming
 scores **0.94**. Adding more documents made vector-only search worse, because similar chunks compete,
 and hybrid search fixed it. Set it back to `True`.
 
-### 14:00–16:30: Step 3, the three ML models (`step3_train_model.py`, `poc/models.py`)
-**Run:** `python step3_train_model.py`
+### 14:00–16:30: Step 3, the three ML models (`pipeline/step3_train_model.py`, `finance_agent/models.py`)
+**Run:** `python pipeline/step3_train_model.py`
 
 | Model | Type | Predicts | Score on unseen quarter | Top driver (SHAP) |
 |---|---|---|---|---|
@@ -287,7 +287,7 @@ and hybrid search fixed it. Set it back to `True`.
 - **Monotonic constraints:** we *force* "more hike → never more attrition", "more outsourcing → never
   better quality", "more spend → never less return". Without them the optimisers exploit noisy wiggles.
 
-**Try:** in `poc/models.py`, set the training model's constraint dict to `{}`, retrain, and look at the
+**Try:** in `finance_agent/models.py`, set the training model's constraint dict to `{}`, retrain, and look at the
 Competency → Return curves chart: the curves get bumpy. Restore it afterwards.
 
 ### 16:30–18:00: consolidate
@@ -298,8 +298,8 @@ regressor), SHAP. If you can't explain one, re-read section 4 and the code comme
 
 ## 6. Day 2
 
-### 9:00–10:30: one specialist agent in depth (`poc/agents/compensation.py`)
-**Run:** `python step4_run_agent.py`. Read the trace: each line is `[agent] step via tool: result`.
+### 9:00–10:30: one specialist agent in depth (`finance_agent/agents/compensation.py`)
+**Run:** `python pipeline/step4_run_agent.py`. Read the trace: each line is `[agent] step via tool: result`.
 
 Read `compensation.py` from `run()` downward and match it to the 6-step loop in section 1:
 
@@ -309,7 +309,7 @@ Read `compensation.py` from `run()` downward and match it to the 6-step loop in 
 | FETCH | budget, P&L, market table, workforce, salary bands, hiring plan |
 | SIMULATE | 6 role families × 31 hike options: the attrition model predicts each employee's P(leave); cost = hike + P(leave) × salary × 60% × backfill; Monte Carlo range |
 | OPTIMISE | cheapest option per family within floor/cap; if over budget, add a penalty on spending until it fits. Then **new-joiner bands**: midpoints move by 100/75/50/0% of the market depending on demand |
-| CHECK | `config/rules_compensation.yaml`, 8 rules including **salary inversion** (existing staff paid below a new joiner's minimum) |
+| CHECK | `rules/compensation.yaml`, 8 rules including **salary inversion** (existing staff paid below a new joiner's minimum) |
 | WRITE | CFO memo with citations → guardrails → rewrite or template |
 
 **Read the result like a CFO:** AI/ML gets 14.5% (losing a ₹30-lakh AI engineer costs ~₹18 lakh to
@@ -343,7 +343,7 @@ heavily where demand and returns are high (Generative AI ↑), protect current b
 minimum, cut declining skills (Legacy ↓), and leave about ₹50 L unspent because extra spend would not
 pay back within 4 quarters.
 
-### 11:30–12:30: the supervisor and multi-agent hand-off (`poc/agents/supervisor.py`)
+### 11:30–12:30: the supervisor and multi-agent hand-off (`finance_agent/agents/supervisor.py`)
 - It runs compensation → **hands the hikes to** sourcing → competency → portfolio check.
 - **Portfolio check:** all plans together move EBITDA from 18.8% to 18.02%, just above the 18% guidance.
   Sourcing savings fund ~26% of the hike cost.
@@ -352,12 +352,12 @@ pay back within 4 quarters.
   A real example of guardrails catching a bug.
 
 **Try:**
-1. In `config/rules_sourcing.yaml`, change `min_quality_score + 3` to `+ 6`, re-run step 4, and watch
+1. In `rules/sourcing.yaml`, change `min_quality_score + 3` to `+ 6`, re-run step 4, and watch
    more warnings appear, with no Python change.
 2. In step 1, change the QA vendor rate (`"QA & Testing": 14.0` in `VENDOR_RATE`) to `10.0`, re-run
    the whole pipeline, and see whether the agent still insources QA.
 
-### 13:30–14:30: Step 5, quality KPIs (`step5_evaluate.py`)
+### 13:30–14:30: Step 5, quality KPIs (`pipeline/step5_evaluate.py`)
 
 | Your KPI (problem statement) | Our metric | How |
 |---|---|---|
@@ -395,11 +395,11 @@ comparison) → **Quarterly trends** (the Q-o-Q history the agents learned from)
 
 ### Optional stretch (if you have an Azure account): swap one component
 - **Power BI Desktop** (Windows, free): export with
-  `python -c "from poc import db; db.load('comp_recommendation').to_csv('rec.csv', index=False)"`,
+  `python -c "from finance_agent import db; db.load('comp_recommendation').to_csv('rec.csv', index=False)"`,
   then *Get Data → Text/CSV* and build one chart.
 - **Azure OpenAI / Foundry model:** set `LLM_PROVIDER=openai`, `OPENAI_BASE_URL` to your deployment's
   OpenAI-compatible endpoint, `OPENAI_MODEL` to the deployment name, and the key. No code changes.
-- **Azure AI Search:** replace `vector_search`/`keyword_search` in `poc/retriever.py` with the
+- **Azure AI Search:** replace `vector_search`/`keyword_search` in `finance_agent/retriever.py` with the
   `azure-search-documents` SDK (its hybrid query does both). The `search(query, k)` interface stays the same.
 
 ### 16:30–18:00: interview prep (section 8)

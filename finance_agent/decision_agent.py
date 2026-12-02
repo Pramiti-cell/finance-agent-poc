@@ -11,7 +11,7 @@ Small local models are unreliable at choosing tools, so the agent first runs the
 itself (like the retrieval step of RAG); the LLM reasons over real data and can still call more tools.
 
 This is the "ReAct" / function-calling pattern behind Copilot Studio, Azure AI Foundry agents and
-OpenAI Assistants. The planning agents (poc/agents/) prepared the official plan; this agent lets
+OpenAI Assistants. The planning agents (finance_agent/agents/) prepared the official plan; this agent lets
 the CFO interrogate, stress-test and change that plan.
 """
 import json
@@ -19,8 +19,8 @@ import re
 
 import pandas as pd
 
-from poc import db, guardrails, llm, retriever, rules
-from poc.config import DECISION_QUARTER, ROLE_FAMILIES, SKILL_AREAS
+from finance_agent import db, guardrails, llm, retriever, rules
+from finance_agent.config import DECISION_QUARTER, ROLE_FAMILIES, SKILL_AREAS
 
 MAX_STEPS = 8
 
@@ -196,7 +196,7 @@ def simulate_training_spend(skill_area, spend_lakhs):
 
 
 def rerun_plan_with_budget(salary_budget_lakhs=None, learning_budget_lakhs=None):
-    from poc.agents import supervisor        # imported here to keep startup fast
+    from finance_agent.agents import supervisor        # imported here to keep startup fast
     overrides = {k: v for k, v in {"hike_budget_lakhs": salary_budget_lakhs, "ld_budget_lakhs": learning_budget_lakhs}.items() if v}
     with llm.offline():                      # re-planning is pure maths; no need for LLM calls
         r = supervisor.run_all(overrides, save=False, quiet=True)
@@ -375,7 +375,7 @@ NUDGE = ("You answered without calling any tool, so your numbers cannot be trust
          "(e.g. simulate_salary_hike with the role family and hike %), or rerun_plan_with_budget for budget changes. "
          "Do not answer until you have tool results.")
 NO_TOOLS_ANSWER = ("I could not produce a verified answer: the language model did not use its tools, so any numbers "
-                   "would be guesses. Please ask again, or switch to a larger model (GUIDE.md section 7).")
+                   "would be guesses. Please ask again, or switch to a larger model (docs/GUIDE.md section 7).")
 
 
 def _loop(messages, steps, state, on_step, max_steps, nudges_left):

@@ -12,6 +12,11 @@ Ideas worth mentioning in an interview:
   * SHAP values explain which features drive each prediction (Finance needs to trust the model).
   * Classifier metrics (AUC, precision, recall, FP/FN) vs regressor metrics (MAE, R-squared).
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # so 'finance_agent' can be imported
+
 import json
 
 import numpy as np
@@ -20,9 +25,9 @@ import shap
 from sklearn.metrics import (confusion_matrix, f1_score, mean_absolute_error, precision_score, r2_score,
                              recall_score, roc_auc_score)
 
-from poc import db
-from poc.config import MODEL_DIR
-from poc.models import SPECS
+from finance_agent import db
+from finance_agent.config import MODEL_DIR
+from finance_agent.models import SPECS
 
 TEST_QUARTER = "Q4 FY26"
 DATASETS = {   # model -> (warehouse table, target column)

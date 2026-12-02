@@ -19,6 +19,11 @@ Output (data/raw_docs/):
 
 Also writes data/ground_truth.json - the "answer key" we use later to measure extraction accuracy.
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # so 'finance_agent' can be imported
+
 import json
 
 import numpy as np
@@ -27,7 +32,7 @@ from fpdf import FPDF
 from pptx import Presentation
 from pptx.util import Inches, Pt
 
-from poc.config import (BUSINESS_UNITS, DATA, HISTORY_QUARTERS, OUR_BU, RAW_DOCS, ROLE_FAMILIES,
+from finance_agent.config import (BUSINESS_UNITS, DATA, HISTORY_QUARTERS, OUR_BU, RAW_DOCS, ROLE_FAMILIES,
                         SKILL_AREAS)
 
 rng = np.random.default_rng(42)

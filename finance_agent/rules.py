@@ -5,14 +5,14 @@ Here the action is a finding (BLOCK / WARN / INFO) with a citation back to the p
 """
 import yaml
 
-from poc.config import ROOT
+from finance_agent.config import ROOT
 
-CONFIG = ROOT / "config"
+RULES_DIR = ROOT / "rules"
 
 
 def load_rules(name: str):
-    """name = compensation | sourcing | competency | portfolio  ->  config/rules_<name>.yaml"""
-    return yaml.safe_load((CONFIG / f"rules_{name}.yaml").read_text())["rules"]
+    """name = compensation | sourcing | competency | portfolio  ->  rules/<name>.yaml"""
+    return yaml.safe_load((RULES_DIR / f"{name}.yaml").read_text())["rules"]
 
 
 def _fires(expr: str, facts: dict) -> bool:

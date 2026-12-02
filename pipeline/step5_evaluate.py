@@ -10,14 +10,19 @@ Hallucination / groundedness       Share of numbers in an answer that do NOT app
 Citation accuracy                  Share of [citations] that point to a real chunk the model was shown
 Accuracy (false pos / false neg)   Attrition classifier: confusion matrix; regressors: MAE and R-squared
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # so 'finance_agent' can be imported
+
 import json
 
 import pandas as pd
 from pptx import Presentation
 from pypdf import PdfReader
 
-from poc import db, qa, retriever
-from poc.config import DATA, RAW_DOCS
+from finance_agent import db, qa, retriever
+from finance_agent.config import DATA, RAW_DOCS
 
 # question, document + page/slide/sheet that should be retrieved
 GOLDEN = [

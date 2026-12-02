@@ -10,7 +10,7 @@ from functools import lru_cache
 import pandas as pd
 import xgboost as xgb
 
-from poc.config import MODEL_DIR, ROLE_FAMILIES, SKILL_AREAS
+from finance_agent.config import MODEL_DIR, ROLE_FAMILIES, SKILL_AREAS
 
 
 def _one_hot(series, values, prefix):

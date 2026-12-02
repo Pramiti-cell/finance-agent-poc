@@ -9,8 +9,8 @@ import time
 import numpy as np
 import pandas as pd
 
-from poc import agent_core, db, models, rules
-from poc.config import CURRENT_BUSINESS_SKILLS, OUR_BU, SKILL_AREAS, TRAINING_SPEND_OPTIONS, USE_CASES
+from finance_agent import agent_core, db, models, rules
+from finance_agent.config import CURRENT_BUSINESS_SKILLS, OUR_BU, SKILL_AREAS, TRAINING_SPEND_OPTIONS, USE_CASES
 
 AGENT = "competency"
 N_SIMULATIONS = 300

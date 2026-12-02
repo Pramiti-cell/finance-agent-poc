@@ -158,23 +158,39 @@ bash setup_llm.sh                   # one-time: free local LLM for the decision 
 python chat.py                      # or chat with the decision agent in the terminal
 ```
 
-## Project structure
+## How this repository is organised
 
 ```
-step1_generate_data.py      synthetic company: PDFs, PowerPoint, Excel, HR data + answer key
-step2_ingest_documents.py   parse, chunk, embed; extract tables to SQL
-step3_train_model.py        3 XGBoost models with time-based validation and SHAP
-step4_run_agent.py          supervisor + 3 specialist agents
-step5_evaluate.py           quality KPIs
-poc/agents/                 supervisor, compensation, sourcing, competency agents
-poc/decision_agent.py       conversational agent: function calling over 8 tools
-poc/agent_core.py           grounded extraction, memo writing, reflection
-poc/guardrails.py           hallucination and citation checks
-poc/retriever.py            hybrid search (vectors + keywords, RRF)
-config/rules_*.yaml         business rules per decision
-dashboard/app.py            Streamlit dashboard + chat
-GUIDE.md                    step-by-step build guide and design notes
+finance-agent-poc/
+│
+├── README.md              ← you are here: what the project is and its results
+├── run_pipeline.py        ← ONE command runs everything (steps 1-5)
+├── chat.py                ← talk to the decision agent in the terminal
+├── setup_llm.sh           ← one-time install of a free local AI model (Ollama)
+├── requirements.txt       ← Python packages
+│
+├── pipeline/              ← the 5 steps, run in this order
+│   ├── step1_generate_data.py     create the (synthetic) company documents
+│   ├── step2_ingest_documents.py  read PDFs / PowerPoint / Excel, build the search index
+│   ├── step3_train_model.py       train the 3 machine-learning models
+│   ├── step4_run_agent.py         run the planning agents (supervisor + 3 specialists)
+│   └── step5_evaluate.py          measure quality (hallucination, citations, accuracy)
+│
+├── finance_agent/         ← the AI system itself
+│   ├── agents/                    supervisor + compensation, sourcing, competency agents
+│   ├── decision_agent.py          the chat agent (LLM + 8 tools + guardrails)
+│   ├── retriever.py               hybrid document search (RAG)
+│   ├── models.py                  the 3 XGBoost models
+│   ├── guardrails.py              hallucination and citation checks
+│   ├── rules.py                   reads the business rules
+│   └── agent_core.py, llm.py, db.py, qa.py, config.py   shared helpers
+│
+├── rules/                 ← business rules in plain YAML: edit without touching code
+├── dashboard/app.py       ← the web dashboard (Streamlit)
+└── docs/                  ← step-by-step guide + screenshots
 ```
+
+Generated at run time and not stored in Git: `data/` (documents, search index, models, results database) and `.env` (your settings).
 
 ## Limitations and next steps
 
@@ -188,4 +204,4 @@ GUIDE.md                    step-by-step build guide and design notes
 
 ---
 
-📘 **[GUIDE.md](GUIDE.md)** explains every component step by step: concepts, design decisions and trade-offs.
+📘 **[docs/GUIDE.md](docs/GUIDE.md)** explains every component step by step: concepts, design decisions and trade-offs.

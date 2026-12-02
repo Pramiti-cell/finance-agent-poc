@@ -8,7 +8,7 @@ import json
 import re
 import time
 
-from poc import guardrails, llm, retriever
+from finance_agent import guardrails, llm, retriever
 
 EXTRACT_SYSTEM = ("You extract facts from company documents. Use ONLY the context. Reply with JSON: "
                   '{"value": <the number exactly as written, e.g. 60 for 60%>, "chunk_id": "<id in square '

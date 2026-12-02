@@ -1,11 +1,16 @@
 """
 STEP 4 - Run the multi-agent system end to end: a supervisor agent delegates to three specialist agents.
 
-    python step4_run_agent.py                      # uses LLM_PROVIDER from .env (default: offline)
-    LLM_PROVIDER=ollama python step4_run_agent.py  # use a local Ollama model
+    python pipeline/step4_run_agent.py                      # uses LLM_PROVIDER from .env (default: offline)
+    LLM_PROVIDER=ollama python pipeline/step4_run_agent.py  # use a local Ollama model
 """
-from poc import db
-from poc.agents import supervisor
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # so 'finance_agent' can be imported
+
+from finance_agent import db
+from finance_agent.agents import supervisor
 
 if __name__ == "__main__":
     memo, portfolio = supervisor.run_all()

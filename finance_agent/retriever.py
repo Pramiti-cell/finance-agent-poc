@@ -14,7 +14,7 @@ import chromadb
 import numpy as np
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 
-from poc.config import COLLECTION, VECTOR_DB
+from finance_agent.config import COLLECTION, VECTOR_DB
 
 HYBRID = True
 RRF_K = 60            # standard constant in Reciprocal Rank Fusion

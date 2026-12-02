@@ -7,7 +7,7 @@ import sqlite3
 
 import pandas as pd
 
-from poc.config import DB_PATH
+from finance_agent.config import DB_PATH
 
 
 def connect():

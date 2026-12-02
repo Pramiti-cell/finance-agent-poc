@@ -1,7 +1,7 @@
 """Classic RAG question answering: retrieve chunks -> give them to the LLM -> answer with citations."""
 import re
 
-from poc import guardrails, llm, retriever
+from finance_agent import guardrails, llm, retriever
 
 QA_SYSTEM = ("Answer the finance question using ONLY the context. Be brief (max 80 words). Cite the chunk id in "
              "square brackets after each fact, exactly as shown, e.g. [Finance_Plan_FY27#Budget]. If the context does "

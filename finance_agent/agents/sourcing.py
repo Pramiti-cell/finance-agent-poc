@@ -9,8 +9,8 @@ import time
 import numpy as np
 import pandas as pd
 
-from poc import agent_core, db, models, rules
-from poc.config import OUR_BU, OUTSOURCE_OPTIONS, ROLE_FAMILIES, USE_CASES
+from finance_agent import agent_core, db, models, rules
+from finance_agent.config import OUR_BU, OUTSOURCE_OPTIONS, ROLE_FAMILIES, USE_CASES
 
 AGENT = "sourcing"
 N_SIMULATIONS = 300
