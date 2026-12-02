@@ -20,6 +20,8 @@ if __name__ == "__main__":
         if q.lower() in ("exit", "quit", ""):
             break
         r = decision_agent.ask(q, history, on_step=lambda s: print(f"   🔧 {s['tool']}({s['arguments']})"))
+        if not r["verified"]:
+            print("\n   ⚠️  UNVERIFIED: this answer failed the hallucination check - do not rely on it.")
         print(f"\nAgent:\n{r['answer']}\n")
         print(f"   [groundedness {r['groundedness']:.0%}, citations {r['citation_accuracy']:.0%}"
               + (f", unsupported numbers {r['unsupported_numbers']}" if r["unsupported_numbers"] else "") + "]\n")

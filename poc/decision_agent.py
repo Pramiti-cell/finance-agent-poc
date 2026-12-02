@@ -238,44 +238,74 @@ def run_tool(name, arguments):
 
 
 # ------------------------------------------------------------------------------------- the agent loop
-def ask(question, history=None, on_step=None):
-    """Run the agent on one question. history = earlier [{"role","content"}] turns (for follow-ups).
-    on_step(step_dict) is called after each tool call so a UI can show progress live."""
-    messages = [{"role": "system", "content": SYSTEM}] + (history or []) + [{"role": "user", "content": question}]
-    steps, evidence_text, chunk_ids = [], "", set()
-    for _ in range(MAX_STEPS):
+NUDGE = ("You answered without calling any tool, so your numbers cannot be trusted. Call the tools now: start with "
+         "get_current_plan for the topic, then the matching simulate_* tool with the values from the question "
+         "(e.g. simulate_salary_hike with the role family and hike %), or rerun_plan_with_budget for budget changes. "
+         "Do not answer until you have tool results.")
+NO_TOOLS_ANSWER = ("I could not produce a verified answer: the language model did not use its tools, so any numbers "
+                   "would be guesses. Please ask again, or switch to a larger model (GUIDE.md section 7).")
+
+
+def _loop(messages, steps, state, on_step, max_steps, nudges_left):
+    """Think -> call tools -> read results, until the model answers. Returns the final text."""
+    text = ""
+    for _ in range(max_steps):
         text, calls = llm.chat_with_tools(messages, TOOLS)
         if not calls:
-            break
+            if not steps and nudges_left > 0:          # answered without looking anything up -> push back
+                nudges_left -= 1
+                messages += [{"role": "assistant", "content": text or ""}, {"role": "user", "content": NUDGE}]
+                continue
+            return text
         messages.append({"role": "assistant", "content": text or None, "tool_calls": [
             {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}} for c in calls]})
         for c in calls:
             result = run_tool(c["name"], c["arguments"])
             payload = json.dumps(result, default=str)
-            evidence_text += "\n" + payload
+            state["evidence"] += "\n" + payload
             if c["name"] == "search_documents" and isinstance(result, list):
-                chunk_ids |= {h["id"] for h in result}
+                state["chunks"] |= {h["id"] for h in result}
             step = {"tool": c["name"], "arguments": c["arguments"], "result": result}
             steps.append(step)
             if on_step:
                 on_step(step)
             messages.append({"role": "tool", "tool_call_id": c["id"], "content": payload[:6000]})
-    else:
-        text = text or "I could not finish within the step limit. Please ask a narrower question."
+    return text or "I could not finish within the step limit. Please ask a narrower question."
 
-    # GUARDRAILS: every number must come from a tool result; every citation must be a chunk it actually saw
-    g, unsupported = guardrails.groundedness(text, evidence_text + "\n" + question)
-    c_score, cited = guardrails.citation_accuracy(text, chunk_ids) if chunk_ids else (1.0, [])
-    if (g < 0.9 or c_score < 1.0) and steps:
-        messages.append({"role": "assistant", "content": text})
-        messages.append({"role": "user", "content": (
-            f"Review failed. These numbers are not in any tool result: {unsupported}. Invalid citations: "
-            f"{[x for x in cited if x not in chunk_ids]}. Rewrite the answer using only numbers from the tool results.")})
-        retry, _ = llm.chat_with_tools(messages, TOOLS)
-        if retry:
-            g2, un2 = guardrails.groundedness(retry, evidence_text + "\n" + question)
-            c2, cited2 = guardrails.citation_accuracy(retry, chunk_ids) if chunk_ids else (1.0, [])
-            if g2 >= g:
-                text, g, unsupported, c_score, cited = retry, g2, un2, c2, cited2
+
+def _check(text, state, question):
+    """GUARDRAILS: numbers must come from tool results; citations must be chunks the agent actually retrieved."""
+    g, unsupported = guardrails.groundedness(text, state["evidence"] + "\n" + question)
+    cited = guardrails.CITE.findall(text)
+    c = 1.0 if not cited else round(sum(x in state["chunks"] for x in cited) / len(cited), 3)
+    return g, unsupported, c, cited
+
+
+def ask(question, history=None, on_step=None):
+    """Run the agent on one question. history = earlier [{"role","content"}] turns (for follow-ups).
+    on_step(step_dict) is called after each tool call so a UI can show progress live."""
+    messages = [{"role": "system", "content": SYSTEM}] + (history or []) + [{"role": "user", "content": question}]
+    steps, state = [], {"evidence": "", "chunks": set()}
+    text = _loop(messages, steps, state, on_step, MAX_STEPS, nudges_left=2)
+    g, unsupported, c_score, cited = _check(text, state, question)
+
+    retries = 0
+    while steps and (g < 0.9 or c_score < 1.0) and retries < 2:   # reflection: fix the answer with feedback
+        retries += 1
+        messages += [{"role": "assistant", "content": text}, {"role": "user", "content": (
+            f"Review failed. These numbers are not in any tool result: {unsupported}. Citations to documents you did "
+            f"not retrieve with search_documents: {[x for x in cited if x not in state['chunks']]}. Call more tools if "
+            "you need them, then rewrite the answer using only numbers from the tool results.")}]
+        retry = _loop(messages, steps, state, on_step, 3, nudges_left=0)
+        g2, un2, c2, cited2 = _check(retry, state, question)
+        if (g2, c2) >= (g, c_score):
+            text, g, unsupported, c_score, cited = retry, g2, un2, c2, cited2
+
+    draft = None
+    if not steps:                                     # never used a tool -> refuse to present guesses as a decision
+        draft, text = text, NO_TOOLS_ANSWER
+        g, unsupported, c_score, cited = 0.0, unsupported, 0.0, []
+    verified = bool(steps) and g >= 0.9 and c_score >= 1.0
     return {"answer": text, "steps": steps, "groundedness": g, "unsupported_numbers": unsupported,
-            "citation_accuracy": c_score, "citations": cited, "llm": llm.model_name()}
+            "citation_accuracy": c_score, "citations": cited, "verified": verified, "unverified_draft": draft,
+            "llm": llm.model_name()}

@@ -99,6 +99,8 @@ def render_chat():
         with st.chat_message(m["role"]):
             st.markdown(m["content"].replace("\n", "  \n"))
             if m.get("steps") is not None:
+                if not m.get("verified", True):
+                    st.warning("⚠️ Unverified answer: it failed the hallucination check.")
                 show_steps(m)
     question = st.chat_input("Ask about salary hikes, outsourcing, training investment, budgets...") or clicked
     if question:
@@ -115,16 +117,20 @@ def render_chat():
                     st.error(f"{type(e).__name__}: {e}. Is the LLM running? (Ollama: run `ollama serve &`)")
                     st.stop()
                 status.update(label=f"Done - {len(r['steps'])} tool calls", state="complete", expanded=False)
+            if not r["verified"]:
+                st.warning("⚠️ Unverified: this answer failed the hallucination check (it uses numbers that no tool "
+                           "returned, or cites documents the agent did not read). Do not use it for decisions; ask "
+                           "again or use a larger model.")
             st.markdown(r["answer"].replace("\n", "  \n"))
             show_steps(r)
         st.session_state.chat += [{"role": "user", "content": question},
-                                  {"role": "assistant", "content": r["answer"], "steps": r["steps"],
+                                  {"role": "assistant", "content": r["answer"], "steps": r["steps"], "verified": r["verified"],
                                    "groundedness": r["groundedness"], "citation_accuracy": r["citation_accuracy"],
                                    "unsupported_numbers": r["unsupported_numbers"], "llm": r["llm"]}]
 
 
 def show_steps(r):
-    badge = "✅" if r["groundedness"] >= 0.9 else "⚠️"
+    badge = "✅" if r.get("verified", r["groundedness"] >= 0.9) else "⚠️"
     st.caption(f"{badge} groundedness {r['groundedness']:.0%} · citation accuracy {r['citation_accuracy']:.0%}"
                + (f" · unsupported numbers: {r['unsupported_numbers']}" if r["unsupported_numbers"] else "")
                + f" · LLM: {r['llm']}")
