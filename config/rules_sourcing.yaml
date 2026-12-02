@@ -1,0 +1,46 @@
+# Business rules for use case 1: insourcing vs outsourcing (Drools-style, editable without code changes)
+# scope: item -> once per role family | global -> once for the whole plan
+# severity: BLOCK (must fix) | WARN (human should review) | INFO (nice to know)
+
+rules:
+  - id: S1_IP_CRITICAL_LIMIT
+    scope: item
+    when: "recommended_share_pct > max_share_pct"
+    severity: BLOCK
+    message: "Outsourcing {recommended_share_pct}% exceeds the {max_share_pct}% limit for this role family"
+    policy_ref: "Sourcing_Vendor_Policy_FY27.pdf, p1, section 1.1"
+
+  - id: S2_PACE_OF_CHANGE
+    scope: item
+    when: "abs_change_pp > max_shift_pp"
+    severity: BLOCK
+    message: "A {change_pp}pp shift breaks the {max_shift_pp}pp-per-quarter limit"
+    policy_ref: "Sourcing_Vendor_Policy_FY27.pdf, p1, section 2.1"
+
+  - id: S3_QUALITY_FLOOR
+    scope: item
+    when: "predicted_quality < min_quality_score"
+    severity: BLOCK
+    message: "Predicted delivery quality {predicted_quality} is below the floor of {min_quality_score}"
+    policy_ref: "Sourcing_Vendor_Policy_FY27.pdf, p1, section 3.1"
+
+  - id: S4_QUALITY_CLOSE_TO_FLOOR
+    scope: item
+    when: "min_quality_score <= predicted_quality < min_quality_score + 3"
+    severity: WARN
+    message: "Predicted quality {predicted_quality} is within 3 points of the floor - monitor vendor delivery"
+    policy_ref: "Sourcing_Vendor_Policy_FY27.pdf, p1, section 3.1"
+
+  - id: S5_PHASED_MOVE
+    scope: item
+    when: "at_shift_limit and wants_more_shift"
+    severity: INFO
+    message: "Move capped at {max_shift_pp}pp this quarter; the model favours continuing the shift next quarter"
+    policy_ref: "Sourcing_Vendor_Policy_FY27.pdf, p1, section 2.1"
+
+  - id: S6_NET_COST_INCREASE
+    scope: global
+    when: "total_saving_lakhs < 0"
+    severity: WARN
+    message: "The recommended mix costs {total_saving_lakhs} lakhs more than today's mix (paying for quality)"
+    policy_ref: "Sourcing_Vendor_Policy_FY27.pdf, p1, section 3.2"

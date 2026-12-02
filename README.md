@@ -1,8 +1,16 @@
 # Workforce Investment Insights Agent (PoC)
 
-An agentic AI proof of concept that helps a Finance team decide **how much salary hike to give each
-role family this quarter**. It reads finance and HR documents (PDF, Excel, CSV), predicts attrition
-with XGBoost, applies business rules, and writes a cited recommendation to a dashboard.
+A multi-agent AI proof of concept that prepares a Finance team's quarter-on-quarter investment plan.
+It covers three decisions:
+
+1. **Insourcing vs outsourcing:** what share of each role family to outsource next quarter.
+2. **Competency development:** invest more in future skills, or play conservative?
+3. **Salary hikes + new-joiner bands:** cut because of AI trends and risk attrition, or be liberal?
+
+A supervisor agent coordinates three specialist agents. Each one reads policies, decks and Excel
+models via hybrid RAG (verifying every extracted number), simulates options with an XGBoost model and
+Monte Carlo, optimises within policy and budget, checks Drools-style rules, and writes a cited memo.
+Results appear on a 9-page dashboard with Foundry-style quality KPIs.
 
 Built only with free, open-source tools, as stand-ins for the planned Microsoft stack
 (Power Platform, Azure AI Search, Document Intelligence, Azure OpenAI, Power BI, AI Foundry).
@@ -16,7 +24,7 @@ and interview preparation.
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                                   # Windows: copy .env.example .env
-python run_pipeline.py                                 # ~20 seconds, works offline
+python run_pipeline.py                                 # ~30 seconds, works offline
 streamlit run dashboard/app.py                         # opens the dashboard on port 8501
 ```
 
@@ -24,13 +32,17 @@ streamlit run dashboard/app.py                         # opens the dashboard on 
 
 | File | What it does | Microsoft equivalent |
 |---|---|---|
-| `step1_generate_data.py` | Creates synthetic PDFs, Excel and HR CSVs | SharePoint / data lake landing zone |
-| `step2_ingest_documents.py` | Parse → chunk → embed → vector DB; tables → SQL | Document Intelligence + AI Search |
-| `step3_train_model.py` | XGBoost attrition model + SHAP explanations | Azure ML |
-| `step4_run_agent.py` → `poc/agent.py` | The agent: plan, tools, guardrails, memo | Foundry Agent Service / Copilot Studio |
-| `config/policy_rules.yaml` + `poc/rules.py` | Business rules engine | Drools |
-| `poc/simulator.py` | What-if scenarios + Monte Carlo + optimiser | Python in Azure Functions |
-| `step5_evaluate.py` | Hallucination, citation, retrieval, FP/FN KPIs | AI Foundry evaluations |
+| `step1_generate_data.py` | Synthetic PDFs, PowerPoint, Excel (7 sheets), HR CSVs | SharePoint / data lake landing zone |
+| `step2_ingest_documents.py` | Parse PDF/PPTX/Excel → chunk → embed; extract tables to SQL | Document Intelligence + AI Search |
+| `poc/retriever.py` | Hybrid search: vectors + keywords, fused with RRF | AI Search hybrid query |
+| `step3_train_model.py`, `poc/models.py` | 3 XGBoost models (attrition, sourcing quality, training return) + SHAP | Azure ML |
+| `poc/agents/supervisor.py` | Orchestrates the specialists, hand-offs, portfolio check, executive memo | Foundry Agent Service / Copilot Studio |
+| `poc/agents/compensation.py` | Use case 3: hikes + new-joiner bands | ″ |
+| `poc/agents/sourcing.py` | Use case 1: insource vs outsource | ″ |
+| `poc/agents/competency.py` | Use case 2: learning investment, 3 strategies | ″ |
+| `poc/agent_core.py`, `poc/guardrails.py` | Shared tools: grounded extraction, memo writing, hallucination checks | Foundry guardrails |
+| `config/rules_*.yaml`, `poc/rules.py` | Business rules engine | Drools |
+| `step5_evaluate.py` | Hallucination, citation, retrieval, extraction, FP/FN, R² KPIs | AI Foundry evaluations |
 | `run_pipeline.py` | Runs all steps in order | Power Automate flow |
-| `dashboard/app.py` | Decision dashboard (Streamlit) | Power BI / Power Apps |
+| `dashboard/app.py` | 9-page decision dashboard incl. quarter-on-quarter trends | Power BI / Power Apps |
 | `poc/db.py` | SQLite warehouse | Postgres |

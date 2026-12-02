@@ -4,21 +4,22 @@ STEP 5 - Measure quality: the open-source version of the Azure AI Foundry evalua
 KPI (Foundry name)                 How we measure it here
 ---------------------------------  ----------------------------------------------------------------------
 Retrieval relevance                Golden question set: is the right document/page in the top 3? (Hit@3, MRR)
-% of relevant data scanned         Files ingested / files in landing zone; pages parsed / pages present
-Reliability of extracted data      Agent-extracted policy values vs the known answer key (ground_truth.json)
+% of relevant data scanned         Files ingested / files in landing zone; pages + slides parsed / present
+Reliability of extracted data      Facts the agents extracted vs the known answer key (ground_truth.json)
 Hallucination / groundedness       Share of numbers in an answer that do NOT appear in its sources
 Citation accuracy                  Share of [citations] that point to a real chunk the model was shown
-Accuracy (false pos / false neg)   XGBoost confusion matrix on an unseen quarter
+Accuracy (false pos / false neg)   Attrition classifier: confusion matrix; regressors: MAE and R-squared
 """
 import json
 
 import pandas as pd
+from pptx import Presentation
 from pypdf import PdfReader
 
 from poc import db, qa, retriever
 from poc.config import DATA, RAW_DOCS
 
-# question, document + page that should be retrieved
+# question, document + page/slide/sheet that should be retrieved
 GOLDEN = [
     ("What is the minimum salary increase floor?", "HR_Compensation_Policy_FY27.pdf", 1),
     ("Is there a cap on how much hike a role family can get?", "HR_Compensation_Policy_FY27.pdf", 1),
@@ -26,16 +27,28 @@ GOLDEN = [
     ("Will we replace testers who leave, given AI automation?", "HR_Compensation_Policy_FY27.pdf", 2),
     ("What salary range can we offer new joiners?", "HR_Compensation_Policy_FY27.pdf", 2),
     ("How fast are AI/ML engineer salaries rising in the market?", "Market_Salary_Benchmark_2026.pdf", 1),
+    ("How much will outsourcing partners raise their rates?", "Market_Salary_Benchmark_2026.pdf", 1),
     ("What EBITDA margin did we promise investors for FY27?", "Investor_Update_Q4_FY26.pdf", 1),
     ("How much money is approved for salary increases this quarter?", "Finance_Plan_FY27.xlsx", "Budget"),
+    ("How much of our AI/ML work can we give to vendors?", "Sourcing_Vendor_Policy_FY27.pdf", 1),
+    ("How quickly can we change the outsourcing mix?", "Sourcing_Vendor_Policy_FY27.pdf", 1),
+    ("Which technology skills will be in demand next year?", "Investor_Presentation_Q4_FY26.pptx", 3),
+    ("Will AI tools reduce the effort of our testing team?", "Investor_Presentation_Q4_FY26.pptx", 4),
+    ("How much of the training budget must protect today's business?", "Learning_Development_Policy_FY27.pdf", 1),
+    ("How soon must a training programme pay for itself?", "Learning_Development_Policy_FY27.pdf", 1),
     ("What happened to attrition at companies that paid below market?", "Market_Salary_Benchmark_2026.pdf", 1),
-    ("What is the talent strategy for testing and support staff?", "Investor_Update_Q4_FY26.pdf", 1),
 ]
 
 
 def status(value, target, higher_is_better=True):
     ok = value >= target if higher_is_better else value <= target
     return "PASS" if ok else "REVIEW"
+
+
+def same(a, b):
+    if isinstance(b, dict):
+        return isinstance(a, dict) and set(a) == set(b) and all(abs(a[k] - b[k]) < 1e-6 for k in b)
+    return abs(float(a) - float(b)) < 1e-6
 
 
 def main():
@@ -55,49 +68,47 @@ def main():
              ("Retrieval relevance", "MRR", mrr, 0.7, True)]
 
     # 2. Coverage ------------------------------------------------------------------------------
-    files = [f for f in RAW_DOCS.iterdir() if f.suffix in (".pdf", ".xlsx", ".csv")]
+    files = [f for f in RAW_DOCS.iterdir() if f.suffix in (".pdf", ".pptx", ".xlsx", ".csv")]
     cat = db.load("doc_catalog")
-    pdf_pages = sum(len(PdfReader(f).pages) for f in files if f.suffix == ".pdf")
-    parsed_pages = cat[cat.type == "pdf"].pages.sum()
+    present = (sum(len(PdfReader(f).pages) for f in files if f.suffix == ".pdf")
+               + sum(len(Presentation(f).slides) for f in files if f.suffix == ".pptx"))
+    parsed = cat[cat.type.isin(["pdf", "pptx"])].pages.sum()
     kpis += [("% relevant data scanned", "Files ingested", len(cat) / len(files), 1.0, True),
-             ("% relevant data scanned", "PDF pages parsed", parsed_pages / pdf_pages, 1.0, True)]
+             ("% relevant data scanned", "PDF pages + slides parsed", parsed / present, 1.0, True)]
 
     # 3. Extraction reliability -------------------------------------------------------------------
     truth = json.loads((DATA / "ground_truth.json").read_text())
-    ext = db.load("agent_extracted_params")
     checks = []
-    for _, e in ext.iterrows():
-        exp = truth[e["name"]]
-        got = json.loads(e["value"]) if e["name"] == "backfill_rate" else float(e["value"])
-        ok = got == exp if isinstance(exp, dict) else abs(got - exp) < 1e-6
-        checks.append({"param": e["name"], "expected": json.dumps(exp), "extracted": json.dumps(got),
-                       "method": e["method"], "correct": ok, "llm_answer_rejected": bool(e["llm_rejected"])})
+    for _, e in db.load("agent_extracted_params").iterrows():
+        got = json.loads(e["value"]) if str(e["value"]).startswith("{") else float(e["value"])
+        checks.append({"agent": e["agent"], "param": e["name"], "expected": json.dumps(truth[e["name"]]),
+                       "extracted": json.dumps(got), "method": e["method"], "correct": same(got, truth[e["name"]]),
+                       "llm_answer_rejected": bool(e["llm_rejected"])})
     ext_df = pd.DataFrame(checks)
     kpis += [("Reliability of data scanned", "Extraction accuracy", ext_df.correct.mean(), 1.0, True),
-             ("Hallucination", "LLM extractions rejected by guardrail",
-              ext_df.llm_answer_rejected.mean(), 0.2, False)]
+             ("Hallucination", "LLM extractions rejected by guardrail", ext_df.llm_answer_rejected.mean(), 0.2, False)]
 
-    # 4 + 5. Groundedness & citations on RAG answers + the agent memo ---------------------------------
+    # 4 + 5. Groundedness & citations on RAG answers + the agents' memos --------------------------
     answers = [qa.answer(q) | {"question": q} for q, _, _ in GOLDEN]
     qa_df = pd.DataFrame([{k: a[k] for k in ("question", "answer", "groundedness", "citation_accuracy")}
                           | {"unsupported_numbers": json.dumps(a["unsupported_numbers"])} for a in answers])
-    memo = db.load("memo").iloc[0]
-    hallucination_rate = (qa_df.groundedness < 1).mean()
-    kpis += [("Hallucination", "Answers with an unsupported number", hallucination_rate, 0.1, False),
+    memos = db.load("memo")
+    kpis += [("Hallucination", "Answers with an unsupported number", (qa_df.groundedness < 1).mean(), 0.1, False),
              ("Hallucination", "Groundedness (Q&A avg)", qa_df.groundedness.mean(), 0.95, True),
-             ("Hallucination", "Groundedness (CFO memo)", memo.groundedness, 0.95, True),
+             ("Hallucination", "Groundedness (4 agent memos, min)", memos.groundedness.min(), 0.95, True),
              ("Citation accuracy", "Q&A citations valid", qa_df.citation_accuracy.mean(), 0.95, True),
-             ("Citation accuracy", "CFO memo citations valid", memo.citation_accuracy, 0.95, True)]
+             ("Citation accuracy", "Agent memo citations valid (min)", memos.citation_accuracy.min(), 0.95, True)]
 
     # 6. ML accuracy ---------------------------------------------------------------------------------
-    m = db.load("model_metrics").iloc[0]
-    fp_rate = m.false_pos / (m.false_pos + m.true_neg)
-    fn_rate = m.false_neg / (m.false_neg + m.true_pos)
-    kpis += [("Accuracy (FP / FN)", "AUC", m.auc, 0.75, True),
-             ("Accuracy (FP / FN)", "Precision", m.precision, 0.4, True),
-             ("Accuracy (FP / FN)", "Recall", m.recall, 0.5, True),
-             ("Accuracy (FP / FN)", "False positive rate", fp_rate, 0.2, False),
-             ("Accuracy (FP / FN)", "False negative rate", fn_rate, 0.5, False)]
+    mm = db.load("model_metrics").set_index("model")
+    a = mm.loc["attrition"]
+    kpis += [("Accuracy (FP / FN)", "Attrition model AUC", a.auc, 0.75, True),
+             ("Accuracy (FP / FN)", "Attrition precision", a.precision, 0.4, True),
+             ("Accuracy (FP / FN)", "Attrition recall", a.recall, 0.5, True),
+             ("Accuracy (FP / FN)", "Attrition false positive rate", a.false_pos / (a.false_pos + a.true_neg), 0.2, False),
+             ("Accuracy (FP / FN)", "Attrition false negative rate", a.false_neg / (a.false_neg + a.true_pos), 0.5, False),
+             ("Accuracy (regression)", "Sourcing-quality model R-squared", mm.loc["sourcing"].r2, 0.8, True),
+             ("Accuracy (regression)", "Training-return model R-squared", mm.loc["training"].r2, 0.7, True)]
 
     kpi_df = pd.DataFrame(kpis, columns=["kpi_group", "metric", "value", "target", "higher_is_better"])
     kpi_df["value"] = kpi_df.value.astype(float).round(3)
@@ -107,9 +118,9 @@ def main():
     db.save(ext_df, "eval_extraction")
     db.save(qa_df, "eval_qa")
 
-    pd.set_option("display.width", 160, "display.max_colwidth", 70)
+    pd.set_option("display.width", 180, "display.max_colwidth", 60)
     print("Retrieval test:\n", ret.to_string(index=False), "\n")
-    print("Extraction test:\n", ext_df[["param", "method", "correct", "llm_answer_rejected"]].to_string(index=False), "\n")
+    print("Extraction test:\n", ext_df[["agent", "param", "method", "correct", "llm_answer_rejected"]].to_string(index=False), "\n")
     print("KPI scorecard:\n", kpi_df[["kpi_group", "metric", "value", "target", "status"]].to_string(index=False))
 
 

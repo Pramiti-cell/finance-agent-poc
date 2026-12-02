@@ -1,0 +1,46 @@
+# Business rules for use case 2: competency development (Drools-style, editable without code changes)
+# scope: item -> once per skill area | global -> once for the whole learning budget
+# severity: BLOCK (must fix) | WARN (human should review) | INFO (nice to know)
+
+rules:
+  - id: C1_CONCENTRATION_LIMIT
+    scope: item
+    when: "share_of_budget_pct > max_single_area_share_pct"
+    severity: BLOCK
+    message: "{share_of_budget_pct}% of the budget in one skill area exceeds the {max_single_area_share_pct}% limit"
+    policy_ref: "Learning_Development_Policy_FY27.pdf, p1, section 1.2"
+
+  - id: C2_PROTECT_CURRENT_BUSINESS
+    scope: global
+    when: "current_business_share_pct < min_current_business_share_pct"
+    severity: BLOCK
+    message: "Only {current_business_share_pct}% goes to current-business skills; policy minimum is {min_current_business_share_pct}%"
+    policy_ref: "Learning_Development_Policy_FY27.pdf, p1, section 1.1"
+
+  - id: C3_WITHIN_BUDGET
+    scope: global
+    when: "total_spend_lakhs > budget_lakhs"
+    severity: BLOCK
+    message: "Planned spend {total_spend_lakhs} lakhs exceeds the {budget_lakhs} lakh learning budget"
+    policy_ref: "Finance_Plan_FY27.xlsx, sheet Budget"
+
+  - id: C4_NO_PAYBACK
+    scope: item
+    when: "recommended_spend_lakhs > 0 and roi_pct < 0"
+    severity: WARN
+    message: "Does not pay back within {payback_quarters} quarters (ROI {roi_pct}%) - funded only because policy requires it"
+    policy_ref: "Learning_Development_Policy_FY27.pdf, p1, section 2.1"
+
+  - id: C5_DECLINING_SKILL
+    scope: item
+    when: "demand_growth_pct < 0 and recommended_spend_lakhs > 0"
+    severity: INFO
+    message: "Demand is falling ({demand_growth_pct}%) - keep spend minimal and plan reskilling to growth areas"
+    policy_ref: "Investor_Presentation_Q4_FY26.pptx, slide 3"
+
+  - id: C6_BUDGET_LEFT_UNSPENT
+    scope: global
+    when: "unspent_lakhs > 0"
+    severity: INFO
+    message: "{unspent_lakhs} lakhs left unallocated because extra spend would not pay back within {payback_quarters} quarters"
+    policy_ref: "Learning_Development_Policy_FY27.pdf, p1, section 2.1"

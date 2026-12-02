@@ -1,21 +1,21 @@
 # Business rules - the open-source stand-in for a Drools rule file (.drl).
 # Finance/HR can edit these without touching Python code. That is the whole point of a rules engine.
 #
-# scope: family  -> evaluated once per role family, with that family's facts
+# scope: item  -> evaluated once per role family, with that family's facts
 # scope: global  -> evaluated once for the whole recommendation
 # when           -> condition (simple Python expression over the facts). If TRUE, the rule FIRES.
 # severity       -> BLOCK (must fix), WARN (human should review), INFO (nice to know)
 
 rules:
   - id: R1_COST_OF_LIVING_FLOOR
-    scope: family
+    scope: item
     when: "hike_pct < min_hike_pct"
     severity: BLOCK
     message: "Hike {hike_pct}% is below the {min_hike_pct}% cost-of-living floor"
     policy_ref: "HR_Compensation_Policy_FY27.pdf, p1, section 2.1"
 
   - id: R2_HIKE_CAP
-    scope: family
+    scope: item
     when: "hike_pct > max_hike_pct"
     severity: BLOCK
     message: "Hike {hike_pct}% exceeds the {max_hike_pct}% cap; needs CEO+CFO approval"
@@ -29,21 +29,21 @@ rules:
     policy_ref: "Finance_Plan_FY27.xlsx, sheet Budget"
 
   - id: R4_CRITICAL_SKILL_BELOW_MARKET
-    scope: family
+    scope: item
     when: "demand_outlook in ('Very high', 'High') and hike_pct < market_movement_pct - 3"
     severity: WARN
     message: "Critical skill paid {gap}pp below market ({market_movement_pct}%) - retention risk"
     policy_ref: "Market_Salary_Benchmark_2026.pdf, p1"
 
   - id: R5_HIGH_ATTRITION
-    scope: family
+    scope: item
     when: "predicted_attrition_rate > 0.20"
     severity: WARN
     message: "Predicted attrition {predicted_attrition_pct}% is above the 20% comfort level"
     policy_ref: "Investor_Update_Q4_FY26.pdf, p1 (retention is a board priority)"
 
   - id: R6_HIGH_PERFORMERS_UNDERPAID
-    scope: family
+    scope: item
     when: "high_performers_below_095 > 0"
     severity: INFO
     message: "{high_performers_below_095} high performers sit below 0.95 compa-ratio - consider targeted correction"
@@ -55,3 +55,10 @@ rules:
     severity: WARN
     message: "Projected EBITDA margin {projected_ebitda_margin_pct}% falls below investor guidance {ebitda_floor_pct}%"
     policy_ref: "Investor_Update_Q4_FY26.pdf, p1"
+
+  - id: R8_NEW_JOINER_SALARY_INVERSION
+    scope: item
+    when: "inversion_risk_pct > 20"
+    severity: WARN
+    message: "{inversion_risk_pct}% of existing staff would earn less than the new-joiner minimum offer - consider a band correction"
+    policy_ref: "HR_Compensation_Policy_FY27.pdf, p2, section 4.3"

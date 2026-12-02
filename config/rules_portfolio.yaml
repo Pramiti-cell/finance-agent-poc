@@ -1,0 +1,16 @@
+# Portfolio-level rules checked by the supervisor agent across all three decisions.
+
+rules:
+  - id: P1_EBITDA_GUIDANCE_COMBINED
+    scope: global
+    when: "projected_ebitda_margin_pct < ebitda_floor_pct"
+    severity: WARN
+    message: "All three plans together take EBITDA margin to {projected_ebitda_margin_pct}% vs {ebitda_floor_pct}% guidance"
+    policy_ref: "Investor_Update_Q4_FY26.pdf, p1"
+
+  - id: P2_SOURCING_FUNDS_PEOPLE
+    scope: global
+    when: "sourcing_saving_lakhs > 0"
+    severity: INFO
+    message: "Sourcing changes save {sourcing_saving_lakhs} lakhs a year - {funded_share_pct}% of the salary-hike cost"
+    policy_ref: "Sourcing_Vendor_Policy_FY27.pdf, p1"

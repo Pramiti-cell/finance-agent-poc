@@ -11,17 +11,30 @@ DB_PATH = DATA / "warehouse.sqlite"   # SQLite              (stands in for Postg
 
 COLLECTION = "finance_docs"
 
-# The one decision we automate end to end:
 DECISION_QUARTER = "Q1 FY27"
-USE_CASE = (
-    "What salary-hike % should we approve for each role family this quarter, "
-    "balancing hike cost against attrition risk, given AI-driven market changes?"
-)
+OUR_BU = "Digital Engineering"          # the business unit whose investments we decide
+BUSINESS_UNITS = ["Digital Engineering", "Enterprise Apps", "Infrastructure Services", "Data & AI Services"]
+HISTORY_QUARTERS = ["Q1 FY25", "Q2 FY25", "Q3 FY25", "Q4 FY25", "Q1 FY26", "Q2 FY26", "Q3 FY26", "Q4 FY26"]
+
+# The three decisions (use cases) - one specialist agent each
+USE_CASES = {
+    "compensation": "What salary-hike % should each role family get this quarter, and how should new-joiner salary "
+                    "bands move - cut back because of AI trends and risk attrition, or be liberal?",
+    "sourcing": "What share of each role family's capacity should be insourced vs outsourced next quarter?",
+    "competency": "Should we invest more in competency development for emerging technology, or play conservative "
+                  "for current business - and how should the learning budget be split?",
+}
+USE_CASE = USE_CASES["compensation"]   # kept for backward compatibility
 
 ROLE_FAMILIES = ["AI/ML Engineering", "Data Engineering", "Cloud & DevOps",
                  "Application Development", "QA & Testing", "IT Support"]
+SKILL_AREAS = ["Generative AI", "Data & Analytics", "Cloud Native", "Cybersecurity",
+               "Core App Development", "Legacy Platforms"]
+CURRENT_BUSINESS_SKILLS = ["Core App Development", "Legacy Platforms"]   # skills that earn today's revenue
 
-HIKE_OPTIONS = [x / 2 for x in range(0, 31)]   # 0.0%, 0.5%, ... 15.0%
+HIKE_OPTIONS = [x / 2 for x in range(0, 31)]                 # 0.0%, 0.5%, ... 15.0%
+OUTSOURCE_OPTIONS = [x / 100 for x in range(0, 96, 5)]       # 0%, 5%, ... 95% of capacity outsourced
+TRAINING_SPEND_OPTIONS = list(range(0, 131, 5))              # INR lakhs per skill area per quarter
 
 
 def load_env():

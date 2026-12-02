@@ -9,8 +9,8 @@ explain it in an interview.
 2. [Microsoft tools vs open-source: what we use and why](#2-microsoft-tools-vs-open-source)
 3. [Set up your sandbox (30 min)](#3-set-up-your-sandbox)
 4. [Concepts in plain English (read once, 45 min)](#4-concepts-in-plain-english)
-5. [Day 1: data, documents, RAG, ML](#5-day-1)
-6. [Day 2: agent, rules, guardrails, dashboard, KPIs](#6-day-2)
+5. [Day 1: documents, search, ML models](#5-day-1)
+6. [Day 2: agents, rules, guardrails, dashboard, KPIs](#6-day-2)
 7. [Switching on a real LLM](#7-switching-on-a-real-llm)
 8. [Interview preparation](#8-interview-preparation)
 9. [Troubleshooting](#9-troubleshooting)
@@ -19,45 +19,61 @@ explain it in an interview.
 
 ## 1. What you are building
 
-**The one use case (picked from the three in the problem statement):**
+A **multi-agent AI system** that prepares the Finance team's quarter-on-quarter investment plan for a
+(fictional) company, *Acme Technologies*: 1,200 employees in the Digital Engineering business unit.
+It covers **all three use cases** from the problem statement:
 
-> *"Should we cut salary hikes because of AI trends and risk attrition, or be liberal?"*
-> The agent answers: **what hike % to give each role family this quarter**, so that
-> *hike cost + cost of people leaving* is as low as possible, within policy and budget.
+| Use case | Specialist agent | The question it answers |
+|---|---|---|
+| 1. Insourcing vs outsourcing | `poc/agents/sourcing.py` | What share of each role family's capacity should we outsource next quarter? |
+| 2. Competency development | `poc/agents/competency.py` | Invest more in future skills or play conservative, and how should the learning budget be split? |
+| 3. Salary hikes + new-joiner bands | `poc/agents/compensation.py` | Cut hikes because of AI trends and risk attrition, or be liberal? How should new-joiner bands move? |
 
-Why this one? It touches every part of the planned stack: unstructured documents (policies),
-structured data (budget, HR history), ML prediction (attrition), rules (policy guardrails),
-an LLM (reading and writing), and a dashboard. The other two use cases (insourcing vs outsourcing,
-competency investment) follow the same pattern with different data.
-
-**The fake company.** *Acme Technologies*, Digital Engineering business unit, 1,200 employees in
-6 role families. AI is pushing AI/ML salaries up 14% while demand for QA and IT Support is falling.
+A **supervisor agent** (`poc/agents/supervisor.py`) runs the three specialists, passes results between
+them (the sourcing agent needs the hikes the compensation agent just chose), checks the combined plan
+against the EBITDA promised to investors, and writes an executive memo for the CFO.
 
 ```mermaid
 flowchart LR
     subgraph Sources["📁 Data lake (data/raw_docs)"]
-        P[Policy PDF]:::u
+        P[3 policy PDFs]:::u
         M[Market benchmark PDF]:::u
         I[Investor update PDF]:::u
-        X[Finance plan Excel]:::s
-        H[HR history CSV]:::s
+        D[Investor deck PPTX]:::u
+        X[Finance plan Excel<br/>7 sheets]:::s
+        H[HR CSVs]:::s
     end
-    P & M & I --> ING["Step 2: Parse + chunk + embed<br/>(pypdf, ChromaDB)"]
+    P & M & I & D --> ING["Step 2: parse + chunk + embed<br/>+ table extraction"]
     X & H --> WH[("SQLite warehouse<br/>(= Postgres)")]
-    ING --> VDB[("Vector DB<br/>(= Azure AI Search)")]
-    H --> ML["Step 3: XGBoost<br/>attrition model"]
-    subgraph Agent["🤖 Step 4: Agent (poc/agent.py)"]
-        A1[1 Read policies<br/>RAG + LLM] --> A2[2 Fetch numbers<br/>SQL] --> A3[3 Simulate<br/>ML + Monte Carlo] --> A4[4 Optimise] --> A5[5 Rules check] --> A6[6 Write memo<br/>LLM] --> A7[7 Self-check<br/>guardrails]
-        A5 -. BLOCK? retry .-> A4
+    ING --> VDB[("Vector DB + keyword index<br/>(= Azure AI Search, hybrid)")]
+    ING --> WH
+    WH --> ML["Step 3: 3 XGBoost models<br/>attrition · sourcing quality · training return"]
+    subgraph Agents["🤖 Step 4: multi-agent system"]
+        S((Supervisor)) --> C[Compensation agent]
+        C -- hikes --> SO[Sourcing agent]
+        S --> SO
+        S --> K[Competency agent]
+        C & SO & K --> PC[Portfolio check<br/>+ executive memo]
     end
-    VDB --> A1
-    WH --> A2
-    ML --> A3
-    A7 --> OUT[("Results tables")]
-    OUT --> D["📊 Dashboard<br/>(= Power BI)"]
+    VDB --> Agents
+    WH --> Agents
+    ML --> Agents
+    PC --> OUT[("Results tables")]
+    OUT --> DB["📊 Dashboard, 9 pages<br/>(= Power BI)"]
     OUT --> E["📏 Step 5: KPIs<br/>(= AI Foundry eval)"]
     classDef u fill:#fde7d9,stroke:#f47230;
     classDef s fill:#dbeafb,stroke:#257de0;
+```
+
+**Every specialist agent follows the same 6-step loop.** Learn it once and you understand all three:
+
+```
+1. READ      policies & documents  -> RAG + LLM extraction + grounding check (+ regex fallback)
+2. FETCH     numbers               -> SQL on the warehouse (budget, history, market tables)
+3. SIMULATE  every option          -> XGBoost model + Monte Carlo (P10-P90 ranges)
+4. OPTIMISE  pick the best option  -> within policy limits and budget
+5. CHECK     business rules        -> YAML rules engine; BLOCK -> re-plan (reflection)
+6. WRITE     memo with citations   -> LLM + guardrails; failing draft -> rewrite -> safe template
 ```
 
 ---
@@ -75,22 +91,22 @@ because these offers change:
 | Power BI Desktop | Free | Windows only; publishing/sharing needs a paid licence |
 | Azure AI Foundry evaluations | Uses your Azure credit | Same as Azure |
 
-**Recommendation:** build the full flow with the open-source stack below (zero cost, no card, runs
-anywhere). Then, if you have time and an Azure account, do the **optional stretch** in Day 2 and swap
-ONE piece for the Microsoft version. In interviews you then say: *"I built it vendor-neutral; each
-component maps 1:1 to the Azure service, and I swapped X to prove it."* That is a strong answer.
+**Recommendation:** build the full flow with the open-source stack below (zero cost, no card). If you have
+time and an Azure account, do the **optional stretch** on Day 2 and swap ONE piece for the Microsoft
+version. In interviews you then say: *"I built it vendor-neutral; each component maps 1:1 to an Azure
+service, and I swapped X to prove it."*
 
 | Planned (Microsoft) | What we use | Why it is a fair stand-in |
 |---|---|---|
-| Power Automate (orchestration) | `run_pipeline.py` | Same job: run steps in order, stop on failure, re-runnable |
-| AI Document Intelligence | `pypdf` + `pandas` + regex table extraction | Same output: text per page + structured tables |
-| AI Search (semantic similarity) | **ChromaDB** + `all-MiniLM-L6-v2` embeddings | Same technique: vector index + cosine similarity |
-| Copilot / Foundry agents | `poc/agent.py` (plain Python, no framework) | You see every step. Frameworks hide this |
-| GPT-5.x | **Ollama** (local Llama 3.2), or any OpenAI-compatible API, or offline mode | Same API format (OpenAI chat completions) |
-| Drools | YAML rules + `poc/rules.py` | Same idea: rules separate from code, when/then |
-| XGBoost | **XGBoost** (the real one) | Identical |
+| Power Automate (orchestration) | `run_pipeline.py` + the supervisor agent | Runs steps in order, stops on failure, re-runnable |
+| AI Document Intelligence | `pypdf` (PDF), `python-pptx` (PowerPoint), `pandas` (Excel/CSV), regex table extraction | Same output: text per page/slide + structured tables |
+| AI Search (semantic similarity) | **ChromaDB** embeddings + TF-IDF keywords, fused with RRF (**hybrid search**) | Same technique Azure AI Search calls "hybrid search" |
+| Copilot / Foundry agents | `poc/agents/*.py` (plain Python, no framework) | You see every step. Frameworks hide this |
+| GPT-5.x | **Ollama** (local Llama 3.2), any OpenAI-compatible API, or offline mode | Same API format (OpenAI chat completions) |
+| Drools | `config/rules_*.yaml` + `poc/rules.py` | Same idea: rules kept out of code, when/then |
+| XGBoost | **XGBoost** (the real one), 3 models | Identical |
 | Postgres | SQLite | Same SQL; one-line swap (see `poc/db.py`) |
-| Power BI / Power Apps dashboard | **Streamlit** + Plotly | Interactive web dashboard in Python |
+| Power BI / Power Apps dashboard | **Streamlit** + Plotly, 9 pages | Interactive web dashboard in Python |
 | AI Foundry KPIs | `step5_evaluate.py` | Same metrics: groundedness, citations, retrieval, FP/FN |
 
 ---
@@ -103,17 +119,13 @@ Pick **one** option.
 
 A Codespace is a Linux machine in the cloud with VS Code in your browser. Personal GitHub accounts
 get a free monthly quota of core-hours (enough for this project on a 4-core machine; check
-*GitHub → Settings → Billing* for your current quota). **Stop the Codespace when you take a break**
-so you don't burn hours.
+*GitHub → Settings → Billing* for your quota). **Stop the Codespace when you take a break.**
 
-1. Create a free account at github.com if you don't have one.
-2. Create a new **private** repository, e.g. `finance-agent-poc`.
-3. Upload this project folder to it (drag-and-drop on the repo page works, or `git push`).
-   Do not upload `.venv/` or `data/`; the `.gitignore` already excludes them.
-4. On the repo page: **Code → Codespaces → ⋯ → New with options → Machine type: 4-core → Create**.
-5. Wait about 3 minutes. The `.devcontainer` config installs all Python packages automatically.
-6. In the terminal at the bottom: `python run_pipeline.py`
-7. Then `streamlit run dashboard/app.py`. A popup offers **Open in Browser**. That's your dashboard.
+1. Open your repository on github.com.
+2. **Code → Codespaces → ⋯ → New with options → Machine type: 4-core → Create codespace**.
+3. Wait 3–5 minutes. The `.devcontainer` config installs all Python packages automatically.
+4. In the terminal at the bottom: `python run_pipeline.py`
+5. Then `streamlit run dashboard/app.py`. A popup offers **Open in Browser**. That's your dashboard.
 
 ### Option B: your own laptop (Windows / Mac / Linux)
 
@@ -151,161 +163,218 @@ streamlit run dashboard/app.py
 
 The first run downloads an 80 MB embedding model. After that, everything works offline.
 
-**Checkpoint ✅** The dashboard shows "Workforce Investment Insights Agent" with 4 numbers at the top.
-If not, see [Troubleshooting](#9-troubleshooting).
+**Checkpoint ✅** The dashboard opens on "Portfolio investment plan" with 5 numbers at the top and a
+menu of 9 pages on the left. If not, see [Troubleshooting](#9-troubleshooting).
 
 ---
 
 ## 4. Concepts in plain English
 
-Read this once before Day 1. Each concept points to the file where you'll see it.
+Read this once before Day 1. Each concept points to where you'll see it.
 
 | Concept | Plain English | Where |
 |---|---|---|
 | **LLM** | A model that predicts the next word. Very good at reading and writing language; **bad at arithmetic and at knowing your private data**. | `poc/llm.py` |
 | **Embedding** | Turning text into a list of numbers (here 384) so that texts with similar *meaning* have similar numbers. | step 2 |
 | **Vector database** | Stores embeddings and quickly finds the closest ones to a query. | ChromaDB, `data/vector_db` |
-| **Semantic search** | Search by meaning: "pay rise floor" finds "minimum annual increase of 2.0%" even with no shared words. | `poc/retriever.py` |
-| **Chunking** | Cutting documents into small pieces (~80 words) so search returns precise passages, not whole files. | step 2 |
-| **RAG** (Retrieval-Augmented Generation) | Search first, then give the found chunks to the LLM and tell it to answer *only from them*. This is how an LLM can use your private documents. | `poc/qa.py` |
-| **Citation** | Every chunk has an id like `[HR_Compensation_Policy_FY27#p2-c5]`; the LLM must quote it so a human can verify. | everywhere |
+| **Semantic search** | Search by meaning: "pay rise floor" finds "minimum annual increase of 2.0%". | `poc/retriever.py` |
+| **Keyword search (TF-IDF)** | Classic search by exact words; rare words like "EBITDA" count more. Good where meaning search is fuzzy. | `poc/retriever.py` |
+| **Hybrid search + RRF** | Run both searches and merge their rankings: score = Σ 1/(60 + rank). Gets the best of both. | `poc/retriever.py` |
+| **Chunking** | Cutting documents into small pieces (~80 words) so search returns precise passages. | step 2 |
+| **Table extraction** | Turning a table inside a PDF/slide into database rows. | step 2 |
+| **RAG** | Search first, then give the found chunks to the LLM and tell it to answer *only from them*. | `poc/qa.py` |
+| **Citation** | Every chunk has an id like `[HR_Compensation_Policy_FY27#p2-c5]` or `[Investor_Presentation_Q4_FY26#s3-c3]` (s = slide). | everywhere |
 | **Hallucination** | The LLM states something not in its sources (e.g. invents a number). | `poc/guardrails.py` |
-| **Guardrail** | Code that checks LLM output before it's trusted. Ours: every number must exist in the sources; every citation must be real. | `poc/guardrails.py` |
-| **AI agent** | An LLM-driven program that pursues a **goal** by running **steps** and calling **tools** (search, SQL, ML, rules), keeping a **trace**, checking its own work, and retrying when something fails. | `poc/agent.py` |
-| **Tool** | A normal function the agent can call. The LLM never does math: tools do. | `poc/agent.py` |
-| **Plan-and-execute vs autonomous agent** | Ours follows a fixed plan (auditable, which finance needs). An autonomous agent lets the LLM pick the next tool each turn (flexible, but less predictable). | section 8 |
-| **Reflection / self-correction** | The agent checks its result and retries with feedback (rules BLOCK → re-plan; memo fails guardrail → rewrite). | `poc/agent.py` |
+| **Guardrail** | Code that checks LLM output before it's trusted: every number must exist in the sources, every citation must be real. | `poc/guardrails.py` |
+| **AI agent** | A program that pursues a **goal** by running **steps** and calling **tools** (search, SQL, ML, rules), keeping a **trace**, checking its own work, and retrying on failure. | `poc/agents/` |
+| **Tool** | A normal function the agent calls. The LLM never does maths: tools do. | `poc/agent_core.py` |
+| **Multi-agent / supervisor pattern** | One supervisor splits the job across specialist agents and combines their results; agents pass outputs to each other (hand-off). | `poc/agents/supervisor.py` |
+| **Plan-and-execute vs autonomous** | Ours follows a fixed plan (auditable, which finance needs). An autonomous agent lets the LLM pick the next tool each turn. | section 8 |
+| **Reflection / self-correction** | The agent checks its result and retries with feedback (a BLOCK rule → re-plan; a memo failing guardrails → rewrite). | `poc/agent_core.py` |
 | **XGBoost** | Hundreds of small decision trees, each fixing the previous trees' mistakes. The best default for tabular business data. | step 3 |
-| **Probability, not "confidence score"** | XGBoost outputs P(employee leaves) between 0 and 1. | step 3 |
-| **SHAP** | Explains *why* the model predicted something: how much each feature pushed the prediction up or down. | step 3 |
-| **Precision / recall / FP / FN** | Of those we flagged as leavers, how many actually left (precision)? Of those who left, how many did we catch (recall)? FP = false alarm, FN = missed leaver. | step 3, step 5 |
-| **Monte Carlo** | Simulate 500 possible futures by "rolling dice" with the predicted probabilities, then report the range (P10 to P90). | `poc/simulator.py` |
-| **Rules engine** | Business rules (if X then flag Y) kept in a config file that the business can edit, separate from code. Drools is the Java enterprise version. | `config/policy_rules.yaml` |
+| **Classifier vs regressor** | A classifier predicts a yes/no probability (will this person leave?). A regressor predicts a number (quality score, ₹ return). We use both. | `poc/models.py` |
+| **SHAP** | Explains *why* the model predicted something: how much each feature pushed it up or down. | step 3 |
+| **Precision / recall / FP / FN** | Classifier quality. FP = false alarm, FN = missed leaver. | step 3, step 5 |
+| **MAE / R²** | Regressor quality. MAE = average error in the target's units; R² = share of variation explained (1.0 = perfect). | step 3, step 5 |
+| **Monte Carlo** | Simulate hundreds of possible futures with random draws, then report the range (P10 to P90). | every agent |
+| **Diminishing returns** | Each extra rupee earns less than the one before, so the best plan spreads money out. | competency agent |
+| **Rules engine** | Business rules (if X then flag Y) in config files the business can edit, separate from code. Drools is the Java enterprise version. | `config/rules_*.yaml` |
 
 ---
 
 ## 5. Day 1
 
-### Morning (9:00–10:00): setup + run everything once
+### 9:00–10:00: setup + run everything once
 - Do section 3. Run `python run_pipeline.py` and read the console output top to bottom.
-- Open the dashboard and click through all 6 tabs. Don't try to understand everything yet.
+- Open the dashboard and click through all 9 pages. Don't try to understand everything yet.
 
 ### 10:00–11:00: Step 1, the data (`step1_generate_data.py`)
 **Run:** `python step1_generate_data.py`
-**Look:** open `data/raw_docs/`. Open each PDF, the Excel file (3 sheets) and the CSVs.
-**Understand:**
-- Real projects never get clean data. We generate it so we know the *right answer*
-  (`data/ground_truth.json`), which lets us **measure** whether the AI got it right.
-- `attrition_probability()` is the hidden "real world" behaviour: underpaying vs market makes people
-  leave, especially high performers. The ML model must rediscover this from examples alone.
-- `IT_Procurement_Guidelines.pdf` is deliberate noise, to test that search ignores irrelevant files.
+**Look:** open `data/raw_docs/`: 6 PDFs, 1 PowerPoint, 1 Excel workbook (7 sheets), 2 CSVs.
 
-**Try:** change `"hike_budget_pct_of_payroll": 7.0` to `5.0`, then rerun `python run_pipeline.py`.
-Watch how the recommendation tightens. (Change it back afterwards.)
+| Document | Feeds which agent |
+|---|---|
+| `HR_Compensation_Policy_FY27.pdf` | compensation (hike floor/cap, attrition cost, backfill, new-joiner bands) |
+| `Sourcing_Vendor_Policy_FY27.pdf` | sourcing (outsourcing limits, pace of change, quality floor, rework) |
+| `Learning_Development_Policy_FY27.pdf` | competency (budget split rules, payback target) |
+| `Market_Salary_Benchmark_2026.pdf` | compensation + sourcing (2 tables: salary movement, vendor rate increase) |
+| `Investor_Presentation_Q4_FY26.pptx` | competency + sourcing (skill demand table, AI productivity gains) |
+| `Investor_Update_Q4_FY26.pdf` | supervisor (EBITDA guidance) |
+| `Finance_Plan_FY27.xlsx` | all (budgets, P&L, salary bands, hiring plan, sourcing history, training history) |
+| `HR_Attrition_History.csv`, `Current_Workforce.csv` | compensation (training data + today's employees) |
+| `IT_Procurement_Guidelines.pdf` | nobody: deliberate noise, to test that search ignores it |
 
-### 11:00–13:00: Step 2, ingestion and semantic search (`step2_ingest_documents.py`, `poc/retriever.py`)
+**Understand:** we generate the data so we know the *right answers* (`data/ground_truth.json`) and can
+**measure** whether the AI got them right. The hidden behaviours are at the top of the file (e.g.
+`attrition_probability`, `QUALITY_SENSITIVITY`, `TRAINING_RETURN_K`). The models must rediscover them.
+
+**Try:** change `"hike_budget_pct_of_payroll": 7.0` to `5.0`, rerun `python run_pipeline.py`, and see the
+hikes tighten. (Change it back afterwards.)
+
+### 11:00–13:00: Step 2, ingestion and hybrid search (`step2_ingest_documents.py`, `poc/retriever.py`)
 **Run:** `python step2_ingest_documents.py`
 **Understand:**
-- PDF → text *per page* (page numbers make citations possible) → chunks of ~450 characters with
-  80 characters of overlap → ChromaDB embeds and stores them.
-- Excel sheets become **both** a text chunk (so the LLM can quote it) **and** a SQL table (so code
-  can compute on it). Numbers belong in SQL; explanations belong in the vector DB.
-- `extract_market_table()` turns a table inside a PDF into rows. This is what Document Intelligence does.
+- PDF → text per **page**; PowerPoint → text per **slide** (including tables). Then chunks of ~450
+  characters → ChromaDB embeds them.
+- Excel: every sheet becomes a SQL table; small sheets *also* become a text chunk the LLM can quote.
+  Big history sheets are SQL-only. Numbers belong in SQL; explanations belong in the vector DB.
+- **Table extraction:** two tables from the benchmark PDF and one from the investor deck become SQL
+  tables (`market_benchmark`, `vendor_rate_outlook`, `skill_demand_outlook`).
 
-**Try semantic search yourself.** Start Python with `python` and run:
+**Try hybrid search yourself.** Start Python with `python` and run:
 ```python
-from poc.retriever import search
-for h in search("Do we replace testers who quit?"):
-    print(h["score"], h["id"], h["text"][:100])
+from poc import retriever
+for h in retriever.search("Will AI tools reduce testing effort?"):
+    print(h["score"], h["id"], h["text"][:90])
 ```
-Notice that it finds the backfill paragraph although the words differ. Try 5 questions of your own.
-Then change `CHUNK_CHARS` to 1500, re-run step 2, and repeat the searches. Bigger chunks give
-vaguer matches. This is the **chunk-size trade-off** (a common interview question).
+Then compare vector-only vs keyword-only search:
+```python
+for h in retriever.vector_search("How much can we give to vendors?", 3): print("V", h["id"])
+for h in retriever.keyword_search("How much can we give to vendors?", 3): print("K", h["id"])
+```
+**Key experiment (great interview story):** in `poc/retriever.py`, set `HYBRID = False`, then run
+`python step5_evaluate.py | grep Hit@3`. Vector-only search scored **0.81**; hybrid with light stemming
+scores **0.94**. Adding more documents made vector-only search worse, because similar chunks compete,
+and hybrid search fixed it. Set it back to `True`.
 
-### 14:00–16:30: Step 3, the ML model (`step3_train_model.py`)
+### 14:00–16:30: Step 3, the three ML models (`step3_train_model.py`, `poc/models.py`)
 **Run:** `python step3_train_model.py`
-**Understand the output:**
+
+| Model | Type | Predicts | Score on unseen quarter | Top driver (SHAP) |
+|---|---|---|---|---|
+| attrition | classifier | P(employee leaves within 12 months) | AUC 0.77 | pay gap vs market |
+| sourcing | regressor | delivery quality (0–100) | R² 0.96 | outsourced share |
+| training | regressor | margin uplift over 4 quarters (₹ lakhs) | R² 0.91 | spend, then demand growth |
+
+**Understand:**
 - **Time-based split:** train on 7 old quarters, test on the newest one. A random split would leak the
   future into training and look falsely good.
-- **AUC ≈ 0.77:** the model ranks a random leaver above a random stayer 77% of the time.
-- **Threshold ≈ 0.29, not 0.5:** only ~14–19% of people leave, so a 0.5 cut-off would miss most of them.
-  We pick the threshold with the best F1 (balance of precision and recall).
-- **Monotonic constraint:** we *force* "more hike → never more attrition". Without it, the model can
-  learn noisy wiggles, and the optimiser would exploit them ("give 6.5% but not 7%").
-- **SHAP:** top driver = `pay_gap_vs_market`. The model rediscovered the hidden rule. 🎉
+- **Threshold ≈ 0.29 for attrition:** only ~14–19% of people leave, so 0.5 would miss most leavers.
+- **Monotonic constraints:** we *force* "more hike → never more attrition", "more outsourcing → never
+  better quality", "more spend → never less return". Without them the optimisers exploit noisy wiggles.
 
-**Try:** in `step3_train_model.py`, set `monotone_constraints=None`, retrain, and open the What-if tab:
-the cost curves get bumpier. Restore it afterwards.
+**Try:** in `poc/models.py`, set the training model's constraint dict to `{}`, retrain, and look at the
+Competency → Return curves chart: the curves get bumpy. Restore it afterwards.
 
 ### 16:30–18:00: consolidate
-Write, in your own words in a notebook, a 5-line explanation of: embeddings, chunking, RAG,
-XGBoost, SHAP. If you can't explain one, re-read its row in section 4 and the code comments.
+In your own words, write 5 lines each on: embeddings, hybrid search, RAG, XGBoost (classifier vs
+regressor), SHAP. If you can't explain one, re-read section 4 and the code comments.
 
 ---
 
 ## 6. Day 2
 
-### 9:00–11:30: Step 4, the agent (`poc/agent.py`)
-**Run:** `python step4_run_agent.py`. Read the numbered trace it prints: that's the agent thinking out loud.
+### 9:00–10:30: one specialist agent in depth (`poc/agents/compensation.py`)
+**Run:** `python step4_run_agent.py`. Read the trace: each line is `[agent] step via tool: result`.
 
-Read `poc/agent.py` from `run()` downward. Map each trace line to code:
+Read `compensation.py` from `run()` downward and match it to the 6-step loop in section 1:
 
-| Trace step | What happens | Why it matters |
+| Step | What happens here |
+|---|---|
+| READ | 8 facts from the HR policy: floor 2%, cap 15%, attrition cost 60% of salary, backfill rates, new-joiner compa range 0.90–1.10, midpoint rules. Each answer is checked against its source (`agent_core.extract`) |
+| FETCH | budget, P&L, market table, workforce, salary bands, hiring plan |
+| SIMULATE | 6 role families × 31 hike options: the attrition model predicts each employee's P(leave); cost = hike + P(leave) × salary × 60% × backfill; Monte Carlo range |
+| OPTIMISE | cheapest option per family within floor/cap; if over budget, add a penalty on spending until it fits. Then **new-joiner bands**: midpoints move by 100/75/50/0% of the market depending on demand |
+| CHECK | `config/rules_compensation.yaml`, 8 rules including **salary inversion** (existing staff paid below a new joiner's minimum) |
+| WRITE | CFO memo with citations → guardrails → rewrite or template |
+
+**Read the result like a CFO:** AI/ML gets 14.5% (losing a ₹30-lakh AI engineer costs ~₹18 lakh to
+replace), while QA and IT Support get 2–2.5% (only 40–50% of leavers are backfilled because of AI
+automation). The bands rule raises a WARN: **24% of current AI/ML staff would earn less than a new
+joiner's minimum offer.** That's a real insight HR would act on.
+
+### 10:30–11:30: the other two agents (same loop, different models)
+Read `sourcing.py` and `competency.py`. Only the tools differ:
+
+**Sourcing agent (use case 1):** for each role family and each outsourcing share (0–95%), it computes
+next quarter's in-house cost (**after this quarter's hikes**, received from the compensation agent,
+and **AI productivity gains** read from the investor deck) vs the vendor cost (after the vendor rate
+increases read from the benchmark PDF). The quality model predicts delivery quality, and low quality
+adds rework cost. Policy limits: an IP-critical cap per family, max 15pp change per quarter, quality ≥ 85.
+- **Result:** bring AI/ML (10%→5%) and **QA (55%→45%)** back in-house. With 25% AI productivity,
+  in-house QA becomes cheaper than vendors. Outsource more App Dev (45%→60%), Cloud and IT Support.
+  Saving: about **₹4.2 crore a year**.
+
+**Competency agent (use case 2):** the training-return model prices every spend level per skill area,
+across 300 simulated demand futures. It then compares **three strategies**:
+
+| Strategy | Expected net gain (4 qtrs) | P10 (bad case) |
 |---|---|---|
-| 1. Read policies | For each needed number (floor, cap, replacement cost, EBITDA floor): semantic search → LLM extracts it as JSON with a chunk id → **guardrail** checks the number really appears in that chunk → otherwise a regex fallback | The LLM *reads*; code *verifies*. A hallucinated number never reaches the model |
-| 2. Read backfill plan | Same, for "what % of leavers get replaced" (the AI-automation effect) | This is how the AI trend enters the maths |
-| 3. Fetch numbers | SQL on budget, P&L, market table, workforce | Exact numbers come from tables, never from the LLM |
-| 4. Simulate | For 6 families × 31 hike options: XGBoost predicts each employee's P(leave); cost = hike + P(leave) × salary × 60% × backfill; Monte Carlo range | The "what-if" engine |
-| 5. Optimise | Choose the cheapest option per family within floor/cap; if over budget, add a penalty on spending until it fits | Simple constrained optimisation |
-| 6. Rules check | YAML rules fire BLOCK / WARN / INFO with policy references; a BLOCK triggers a re-plan | Drools-style governance |
-| 7. Memo | LLM writes a CFO memo from facts + evidence, with citations | Language is the LLM's strength |
-| 8. Self-check (+ reflect) | Groundedness and citation checks; on failure: rewrite with feedback, else a safe template | Hallucination control |
+| Conservative (70% to current-business skills) | ₹12 L | ₹-5 L |
+| **Balanced (recommended)** | **₹41 L** | **₹23 L** |
+| Future-ready (follow the trend) | ₹24 L | ₹6 L |
 
-**Read the result like a CFO would:** AI/ML gets about 14.5% (above market, because losing a
-₹30-lakh AI engineer costs about ₹18 lakh to replace), while QA and IT Support get 2–2.5% (the
-floor, since only 40–50% of leavers will be replaced). Projected EBITDA dips below the 18% guidance,
-so the agent raises a WARN for a human to decide. **That's the "tactical yet practical" answer
-the problem statement asks for.**
+This directly answers *"invest more to be ready, or play conservative?"*: **neither extreme**. Invest
+heavily where demand and returns are high (Generative AI ↑), protect current business at the policy
+minimum, cut declining skills (Legacy ↓), and leave about ₹50 L unspent because extra spend would not
+pay back within 4 quarters.
+
+### 11:30–12:30: the supervisor and multi-agent hand-off (`poc/agents/supervisor.py`)
+- It runs compensation → **hands the hikes to** sourcing → competency → portfolio check.
+- **Portfolio check:** all plans together move EBITDA from 18.8% to 18.02%, just above the 18% guidance.
+  Sourcing savings fund ~26% of the hike cost.
+- **Guardrail story:** while building this, the guardrail caught the executive memo quoting numbers
+  the supervisor hadn't been given. The fix was to pass the specialists' decisions in its facts.
+  A real example of guardrails catching a bug.
 
 **Try:**
-1. In `config/policy_rules.yaml`, change `predicted_attrition_rate > 0.20` to `> 0.15` and re-run step 4.
-   More warnings appear, with no Python change. That's the point of a rules engine.
-2. Add your own rule, e.g. WARN if `hike_pct > market_movement_pct` (paying above market).
-3. Change `min_hike_pct` text in the policy PDF generator (step 1) to 3.0%, re-run the full pipeline,
-   and confirm the agent *read* the new value from the PDF.
+1. In `config/rules_sourcing.yaml`, change `min_quality_score + 3` to `+ 6`, re-run step 4, and watch
+   more warnings appear, with no Python change.
+2. In step 1, change the QA vendor rate (`"QA & Testing": 14.0` in `VENDOR_RATE`) to `10.0`, re-run
+   the whole pipeline, and see whether the agent still insources QA.
 
-### 11:30–13:00: Step 5, quality KPIs (`step5_evaluate.py`)
-**Run:** `python step5_evaluate.py`
+### 13:30–14:30: Step 5, quality KPIs (`step5_evaluate.py`)
 
 | Your KPI (problem statement) | Our metric | How |
 |---|---|---|
-| Hallucination | Groundedness; % answers with an unsupported number; % LLM extractions rejected | Compare numbers in answers vs sources |
-| Reliability of data scanned | Extraction accuracy | Agent's values vs `ground_truth.json` |
-| % of relevant data scanned | Files ingested, pages parsed | Catalog vs landing zone |
-| Accuracy (false positives/negatives) | Precision, recall, FP rate, FN rate, AUC | Confusion matrix on the unseen quarter |
+| Hallucination | Groundedness; % answers with an unsupported number; % LLM extractions rejected | Numbers in answers vs sources |
+| Reliability of data scanned | Extraction accuracy (16 facts across 3 agents) | Agents' values vs `ground_truth.json` |
+| % of relevant data scanned | Files ingested; PDF pages + slides parsed | Catalog vs landing zone |
+| Accuracy (false positives/negatives) | Attrition precision, recall, FP/FN rates, AUC; regressors' R² | Unseen quarter |
 | Citation accuracy | % citations pointing to real, shown chunks | Regex on `[ids]` |
-| (bonus) Retrieval relevance | Hit@3, MRR on 10 golden questions | Was the right page in the top 3? |
+| (bonus) Retrieval relevance | Hit@3, MRR on 16 golden questions | Was the right page/slide in the top 3? |
 
-**Important honesty point:** in *offline* mode, answers are copied from the documents, so
-hallucination is trivially 0. The KPIs become meaningful once a real LLM is on (section 7).
-Do that now.
+**Honesty point:** in *offline* mode, answers come straight from the documents, so hallucination is
+trivially 0. The KPIs become meaningful once a real LLM is on, which is next.
 
-### 14:00–15:30: switch on a real LLM and compare
-Follow section 7, re-run `python run_pipeline.py --from 4`, and compare the KPI tab before and after.
-Note any extraction where `llm_rejected = 1`. That's a caught hallucination: a great interview story.
+### 14:30–15:30: switch on a real LLM and compare
+Follow section 7, re-run `python run_pipeline.py --from 4`, and compare the KPI page before and after.
+Look for `llm_rejected = 1` on the Agent trace page. Each one is a caught hallucination.
 
 ### 15:30–16:30: dashboard tour (`dashboard/app.py`)
-Walk through each tab and practise explaining it aloud, as if presenting to a CFO:
-Recommendation → What-if (move the slider) → Rules → Agent trace → Ask the documents → KPIs.
+Practise presenting to a CFO: **Portfolio overview** → **Salary hikes & bands** (what-if slider,
+bands tab) → **Insource vs outsource** (cost vs quality charts) → **Competency** (strategy
+comparison) → **Quarterly trends** (the Q-o-Q history the agents learned from) → **Rules** →
+**Agent trace** → **Ask the documents** → **Quality KPIs**.
 
 ### Optional stretch (if you have an Azure account): swap one component
-- **Power BI Desktop** (Windows, free): *Get Data → Text/CSV*, after exporting with
-  `python -c "from poc import db; db.load('recommendation').to_csv('rec.csv', index=False)"`.
-  Build one bar chart. Now you've "connected the agent output to Power BI".
-- **Azure OpenAI / Foundry model:** set `LLM_PROVIDER=openai`, `OPENAI_BASE_URL` to your
-  deployment's OpenAI-compatible endpoint, `OPENAI_MODEL` to the deployment name, and the key. No code changes.
-- **Azure AI Search free tier:** replace the 15 lines in `poc/retriever.py` with the
-  `azure-search-documents` SDK. The interface `search(query, k)` stays the same.
+- **Power BI Desktop** (Windows, free): export with
+  `python -c "from poc import db; db.load('comp_recommendation').to_csv('rec.csv', index=False)"`,
+  then *Get Data → Text/CSV* and build one chart.
+- **Azure OpenAI / Foundry model:** set `LLM_PROVIDER=openai`, `OPENAI_BASE_URL` to your deployment's
+  OpenAI-compatible endpoint, `OPENAI_MODEL` to the deployment name, and the key. No code changes.
+- **Azure AI Search:** replace `vector_search`/`keyword_search` in `poc/retriever.py` with the
+  `azure-search-documents` SDK (its hybrid query does both). The `search(query, k)` interface stays the same.
 
 ### 16:30–18:00: interview prep (section 8)
 
@@ -320,11 +389,11 @@ Edit `.env` (copy it from `.env.example` if missing). Pick one:
    command shown on that site.
 2. Run `ollama pull llama3.2:3b` (about 2 GB). On a slow machine, try a smaller model such as `qwen2.5:1.5b`.
 3. In `.env`: `LLM_PROVIDER=ollama`
-4. Run `python run_pipeline.py --from 4`. Expect 1–3 minutes on CPU.
+4. Run `python run_pipeline.py --from 4`. Expect a few minutes on CPU: there are ~20 LLM calls.
 
 **B. A free hosted API (faster, needs a sign-up)**
-Any OpenAI-compatible provider works, e.g. Groq or OpenRouter (both have had free tiers; check
-current terms and model names in their consoles). In `.env`:
+Any OpenAI-compatible provider works, e.g. Groq or OpenRouter (check current free tiers and model
+names in their consoles). In `.env`:
 ```
 LLM_PROVIDER=openai
 OPENAI_BASE_URL=https://api.groq.com/openai/v1
@@ -334,97 +403,92 @@ OPENAI_API_KEY=<your key>
 Never commit `.env` to GitHub; `.gitignore` already excludes it.
 
 Small local models will sometimes return bad JSON or wrong numbers. **That's useful**: you'll watch the
-guardrails reject them and the fallback take over (`method=regex_fallback, llm_rejected=1`).
+guardrails reject them and the fallback take over.
 
 ---
 
 ## 8. Interview preparation
 
-### 60-second pitch (memorise the shape, not the words)
+### 60-second pitch
 > "Finance teams struggled to decide quarter-on-quarter workforce investments because the evidence
-> sits in scattered PDFs, Excel models and HR data. I built an agentic AI PoC for one decision:
-> salary-hike allocation by role family under AI-driven market shifts. An agent reads policy and market
-> documents through RAG, with every extracted number verified against its source. It pulls budget and HR
-> data from a warehouse, uses an XGBoost attrition model to simulate 186 hike scenarios with Monte Carlo
-> ranges, optimises within budget, checks Drools-style policy rules, and writes a cited CFO memo. Quality
-> is tracked with Foundry-style KPIs: groundedness, citation accuracy, retrieval hit rate, and
-> precision/recall. The result was differentiated hikes: near-market for AI/ML, the floor for roles
-> being automated, with an explicit EBITDA-guidance warning for the CFO to decide on."
+> sits in scattered PDFs, decks, Excel models and HR data. I built a multi-agent AI PoC that covers three
+> decisions: salary hikes and new-joiner bands, insourcing versus outsourcing, and competency investment.
+> A supervisor agent coordinates three specialist agents. Each one reads policies through hybrid RAG,
+> verifying every extracted number against its source, then pulls budgets and history from a warehouse.
+> It simulates options with an XGBoost model and Monte Carlo ranges, optimises within policy and budget,
+> checks Drools-style rules, and writes a cited memo. The agents hand results to each other: salary hikes
+> feed the sourcing cost model. A portfolio check tests the combined plan against EBITDA guidance. Quality
+> is tracked with Foundry-style KPIs. The insight was 'neither cut nor be liberal across the board':
+> pay near market for AI talent, bring QA back in-house because AI tools made it cheaper, invest in
+> GenAI skills where it pays back, and fund part of it with sourcing savings."
 
-### Architecture walkthrough (2–3 minutes)
-Draw the diagram from section 1 on a whiteboard: **sources → ingestion (two paths: vectors and SQL) →
-agent (7 steps) → results → dashboard + KPIs**. Then name the Azure equivalent of each box.
+### Architecture walkthrough (3 minutes)
+Draw section 1's diagram: **sources → ingestion (vectors + SQL + table extraction) → 3 models →
+supervisor + 3 agents (same 6-step loop) → results → dashboard + KPIs.** Name the Azure equivalent of each box.
 
 ### Likely questions, with strong answers
 
-**Q: Why not just ask GPT to recommend the hike?**
+**Q: Why not just ask GPT for the recommendation?**
 LLMs are unreliable at arithmetic, can't see private data unless you give it to them, and can invent
-facts. So the LLM does what it's good at (reading policies, writing the memo), and deterministic
-tools do the numbers (SQL, XGBoost, optimiser, rules). Every LLM output is verified.
+facts. The LLM does what it's good at (reading policies, writing memos); deterministic tools do the
+numbers (SQL, XGBoost, optimisers, rules). Every LLM output is verified.
 
-**Q: What makes this "agentic" rather than a pipeline?**
-It has a goal, uses multiple tools, keeps a trace, evaluates its own intermediate results, and changes
-course: it re-plans when a BLOCK rule fires and rewrites the memo when guardrails fail. I chose a
-*plan-and-execute* design with a fixed plan because finance needs auditability and repeatability.
-The next step would be letting the LLM choose tools via function calling for open-ended questions,
-while keeping the guardrails.
+**Q: What makes this "agentic", and why multi-agent?**
+Each agent has a goal, uses tools, keeps a trace, checks its own work and changes course (re-plans on
+a BLOCK rule, rewrites a memo that fails guardrails). Multi-agent because the three decisions need
+different data, models and rules. Separate specialists stay simple and testable, and the supervisor
+handles dependencies (hikes → sourcing cost) and the portfolio-level check. I chose plan-and-execute
+over fully autonomous agents because finance needs repeatable, auditable runs.
 
 **Q: How do you prevent hallucinations?**
-Four layers: (1) RAG: answer only from retrieved chunks; (2) mandatory citations, validated against
-the chunks actually shown; (3) a numeric grounding check: every number in the output must exist in
-the facts or evidence; (4) fallbacks: regex extraction or a template memo when the LLM fails, plus
-human review for WARN findings. Then we measure it as KPIs.
+Four layers: (1) RAG: answer only from retrieved chunks; (2) citations, validated against the chunks
+actually shown; (3) numeric grounding: every number in the output must exist in the facts or evidence;
+(4) fallbacks: regex extraction or a template memo, plus human review of WARN findings. Then we measure
+it. And it worked in practice: the guardrail caught my supervisor memo quoting numbers it hadn't been given.
 
-**Q: How does semantic search work?**
-Each chunk is embedded into a 384-dimension vector with a sentence-transformer (MiniLM). The query is
-embedded the same way, and the vector DB returns the chunks with the highest cosine similarity.
-It matches meaning rather than keywords. Production would use hybrid search (keyword + vector) plus a
-re-ranker, which Azure AI Search offers as "semantic ranker".
+**Q: How does your search work, and how did you improve it?**
+Hybrid: embeddings (MiniLM, cosine similarity) for meaning plus TF-IDF for exact words, fused with
+Reciprocal Rank Fusion. When I added more documents, vector-only Hit@3 dropped to 0.81 because similar
+chunks competed. Hybrid search plus light stemming brought it to 0.94. Next steps would be a re-ranker
+and metadata filters (e.g. search only policies for policy questions).
 
-**Q: How did you choose the chunk size?**
-Trade-off: small chunks are precise but lose context; big chunks keep context but dilute the match.
-I used about 450 characters with 80 characters of overlap, measured with Hit@3 and MRR on a golden
-question set, and compared it with larger chunks.
-
-**Q: Why XGBoost, and how did you validate it?**
-It's the strongest default for tabular data, it handles non-linear effects, and it's fast and
-explainable with SHAP. I validated with a time-based split (train on past quarters, test on the
-latest), reported AUC, precision, recall and FP/FN, tuned the threshold for an imbalanced class, and
-added a monotonic constraint on hike % so simulations behave sensibly.
+**Q: Why XGBoost, and how did you validate the three models?**
+It's the strongest default for tabular data, handles non-linear effects, and SHAP makes it explainable.
+Time-based split on an unseen quarter: attrition AUC 0.77 with a tuned threshold for the imbalanced class;
+sourcing-quality R² 0.96; training-return R² 0.91. Monotonic constraints keep simulations sensible.
 
 **Q: What's the "confidence score"?**
-XGBoost gives a probability of leaving per employee. I turn that into decision confidence in two ways:
-Monte Carlo P10–P90 cost ranges per scenario, and model quality metrics. In production, I'd also
-calibrate the probabilities (isotonic or Platt scaling) and track drift.
+XGBoost outputs probabilities (attrition) or point predictions (quality, return). Decision confidence
+comes from Monte Carlo P10–P90 ranges, e.g. the Balanced learning strategy still gains ₹23 L in the bad
+case while Conservative can lose money. In production I'd add probability calibration and drift monitoring.
+
+**Q: How did you answer "invest more or play conservative"?**
+By testing three strategies against 300 simulated demand futures. Balanced beat both extremes on
+expected gain *and* downside risk: trend-chasing over-invests past diminishing returns, and conservative
+over-invests in skills with falling demand.
 
 **Q: Why a rules engine if you have ML?**
-ML predicts; rules govern. Policies such as "minimum 2% hike" or "stay within budget" are hard
-constraints owned by HR and Finance. Keeping them in an editable rules file (Drools in Java shops,
-YAML here) means the business can change them without a code release, and every finding cites the
-policy clause behind it.
+ML predicts; rules govern. Policies like "max 15% of AI/ML capacity outsourced" or "40% of the learning
+budget protects current business" are hard constraints owned by the business. Keeping them in editable
+YAML (Drools in Java shops) means no code release to change them, and every finding cites its clause.
 
-**Q: What are the limitations?**
-Synthetic data; one decision only; uniform hike within a family (no merit split by performance);
-attrition cost doesn't include project-delivery risk; a fixed agent plan; no authentication or PII
-controls. Being upfront about these shows maturity.
+**Q: Limitations?**
+Synthetic data; uniform hike within a role family (no merit split by performance); simple greedy and
+penalty optimisers (a solver like OR-Tools would be the next step); market inputs come from documents,
+not a live feed; a fixed agent plan; no authentication or PII controls.
 
 **Q: How would you take it to production on Azure?**
-Document Intelligence for parsing; AI Search with hybrid search and a semantic ranker; Azure OpenAI
-via a Foundry agent; XGBoost in Azure ML with a registered model and drift monitoring; rules in Drools
-(KIE server) or Azure Functions; Postgres Flexible Server; Power Automate for the quarterly trigger and
-the approval flow; Power BI for the dashboard; Foundry evaluations in CI; Entra ID for access control;
-masking of employee PII before anything reaches the LLM.
-
-**Q: How would the other two use cases fit?**
-Same skeleton, different model and tools. Insourcing vs outsourcing: regress cost per delivered unit
-and quality by sourcing mode, then optimise the mix. Competency development: model the RoI of training
-spend against skill-demand trends. The agent, RAG, rules, guardrails and dashboard are reused.
+Document Intelligence for parsing; AI Search with hybrid search and a semantic ranker; Azure OpenAI via
+Foundry agents; models in Azure ML with drift monitoring; rules in Drools (KIE server) or Azure Functions;
+Postgres Flexible Server; Power Automate for the quarterly trigger and approval flow; Power BI for
+dashboards; Foundry evaluations in CI; Entra ID access control; PII masking before anything reaches the LLM;
+a live market-data API feeding the benchmark tables.
 
 ### Resume bullet
-*Built an agentic AI PoC that recommends quarterly salary-hike allocation: RAG over finance PDFs/Excel
-(ChromaDB), XGBoost attrition model (AUC 0.77, SHAP explainability), Monte Carlo scenario simulation,
-Drools-style policy rules, and hallucination guardrails; delivered via a Streamlit dashboard with
-Foundry-style quality KPIs (groundedness, citation accuracy, Hit@3).*
+*Built a multi-agent AI PoC for quarterly workforce investment decisions (salary hikes and bands,
+insourcing vs outsourcing, competency investment): hybrid RAG over PDFs/PPT/Excel (ChromaDB + TF-IDF,
+Hit@3 0.94), three XGBoost models with SHAP, Monte Carlo scenario simulation, Drools-style policy rules
+and hallucination guardrails; Streamlit dashboard with Foundry-style quality KPIs.*
 
 ---
 
@@ -433,8 +497,9 @@ Foundry-style quality KPIs (groundedness, citation accuracy, Hit@3).*
 | Problem | Fix |
 |---|---|
 | `ModuleNotFoundError: poc` | Run commands from the project root folder (where `run_pipeline.py` is) |
-| `pip install` fails on Windows | Use Python 3.11 or 3.12 (not 3.13+), and upgrade pip: `python -m pip install --upgrade pip` |
+| `pip install` fails on Windows | Use Python 3.11 or 3.12, and upgrade pip: `python -m pip install --upgrade pip` |
 | Dashboard says "No agent run found" | Run `python run_pipeline.py` first |
+| Dashboard shows an old error after code changes | Stop Streamlit (Ctrl+C) and start it again |
 | Embedding model download fails | Check your internet or proxy; it downloads once to `~/.cache/chroma` |
 | LLM calls fail | The console prints `[llm] call failed` and the fallback is used. Check that Ollama is running (`ollama list`) or check your API key |
 | Ollama is very slow | Use a smaller model (`qwen2.5:1.5b`) or a 4-core+ machine |

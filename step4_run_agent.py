@@ -1,18 +1,26 @@
 """
-STEP 4 - Run the AI agent end to end and print its recommendation.
+STEP 4 - Run the multi-agent system end to end: a supervisor agent delegates to three specialist agents.
 
     python step4_run_agent.py                      # uses LLM_PROVIDER from .env (default: offline)
     LLM_PROVIDER=ollama python step4_run_agent.py  # use a local Ollama model
 """
-from poc import agent, db
+from poc import db
+from poc.agents import supervisor
 
 if __name__ == "__main__":
-    memo = agent.run()
-    print("\n" + "=" * 90 + "\nCFO MEMO\n" + "=" * 90 + "\n" + memo)
-    print("\nRecommended hikes:")
-    print(db.load("recommendation")[["role_family", "hike_pct", "market_movement_pct", "predicted_attrition_pct",
-                                     "expected_leavers", "hike_cost_lakhs", "total_cost_lakhs"]].to_string(index=False))
+    memo, portfolio = supervisor.run_all()
+    print("\n" + "=" * 100 + "\nEXECUTIVE MEMO (supervisor agent)\n" + "=" * 100 + "\n" + memo)
+    print("\nSalary hikes (use case 3):")
+    print(db.load("comp_recommendation")[["item", "hike_pct", "market_movement_pct", "predicted_attrition_pct",
+                                          "midpoint_adjust_pct", "inversion_risk_pct"]].to_string(index=False))
+    print("\nSourcing mix (use case 1):")
+    print(db.load("src_recommendation")[["item", "direction", "current_share_pct", "recommended_share_pct",
+                                         "predicted_quality", "saving_lakhs"]].to_string(index=False))
+    print("\nLearning investment (use case 2):")
+    print(db.load("skl_recommendation")[["item", "decision", "last_quarter_spend_lakhs", "recommended_spend_lakhs",
+                                         "demand_growth_pct", "roi_pct"]].to_string(index=False))
     f = db.load("rule_findings")
-    if f.rule_id.notna().any():
-        print("\nRule findings:")
-        print(f[["severity", "rule_id", "role_family", "message"]].to_string(index=False))
+    f = f[f.severity.isin(["BLOCK", "WARN"])]
+    if len(f):
+        print("\nRule findings needing human review:")
+        print(f[["severity", "agent", "item", "message"]].to_string(index=False))

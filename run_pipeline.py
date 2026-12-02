@@ -16,10 +16,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 STEPS = [
-    (1, "Generate synthetic finance documents", "step1_generate_data.py"),
+    (1, "Generate synthetic finance documents (PDF, PPTX, Excel, CSV)", "step1_generate_data.py"),
     (2, "Ingest documents (parse, chunk, embed)", "step2_ingest_documents.py"),
-    (3, "Train attrition model (XGBoost)", "step3_train_model.py"),
-    (4, "Run the AI agent", "step4_run_agent.py"),
+    (3, "Train 3 XGBoost models (attrition, sourcing, training)", "step3_train_model.py"),
+    (4, "Run the multi-agent system (supervisor + 3 agents)", "step4_run_agent.py"),
     (5, "Evaluate quality KPIs", "step5_evaluate.py"),
 ]
 
