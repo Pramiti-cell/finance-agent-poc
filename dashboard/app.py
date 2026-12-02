@@ -108,7 +108,7 @@ def render_chat():
             st.markdown(question)
         with st.chat_message("assistant"):
             with st.status("Agent is working...", expanded=True) as status:
-                on_step = lambda s: status.write(f"🔧 `{s['tool']}` {s['arguments']}")
+                on_step = lambda s: status.write(f"{'📥 auto' if s.get('auto') else '🔧 agent'} · `{s['tool']}` {s['arguments']}")
                 history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.chat[-6:]]
                 try:
                     r = decision_agent.ask(question, history, on_step)
@@ -134,9 +134,14 @@ def show_steps(r):
     st.caption(f"{badge} groundedness {r['groundedness']:.0%} · citation accuracy {r['citation_accuracy']:.0%}"
                + (f" · unsupported numbers: {r['unsupported_numbers']}" if r["unsupported_numbers"] else "")
                + f" · LLM: {r['llm']}")
+    for s in r["steps"]:
+        if s["tool"].startswith("simulate_") and isinstance(s["result"], dict) and "error" not in s["result"]:
+            st.caption(f"Verified numbers from `{s['tool']}` (computed by the ML model, not the LLM):")
+            st.dataframe(pd.DataFrame({"value": {k: str(v) for k, v in s["result"].items()}}), use_container_width=True)
     with st.expander(f"How the agent worked this out ({len(r['steps'])} tool calls)"):
         for i, s in enumerate(r["steps"], 1):
-            st.markdown(f"**{i}. `{s['tool']}`** `{s['arguments']}`")
+            who = "automatic first lookup" if s.get("auto") else "chosen by the AI"
+            st.markdown(f"**{i}. `{s['tool']}`** `{s['arguments']}` · _{who}_")
             st.json(s["result"], expanded=False)
 
 

@@ -477,6 +477,14 @@ repeatable, auditable plan. The **decision agent** the CFO talks to is autonomou
 tools via function calling, loops until it can answer, and can even re-run the planning agents with a
 new budget. Autonomy where flexibility helps, fixed process where auditability matters, and guardrails on both.
 
+**Q: What did you learn running it on a small local model?**
+The 3-billion-parameter model sometimes answered without calling any tool, or converted lakhs to crores and
+got the comparison backwards. The guardrails caught every case (groundedness 0%, flagged as unverified). I then
+made the agent robust: it runs the obvious lookups itself first (current plan, the matching simulation, the
+relevant policy), the same idea as the retrieval step in RAG. It pushes back if the model skips tools, rejects
+citations to documents it never read, and shows the verified numbers from the ML model next to every answer.
+Lesson: with small models, put determinism around the LLM and measure everything. Bigger models need less scaffolding.
+
 **Q: How does function calling work?**
 I send the LLM the conversation plus a JSON schema for each tool (name, description, parameters). Instead
 of answering, it can reply "call simulate_salary_hike with role_family=QA & Testing, hike_pct=1". My

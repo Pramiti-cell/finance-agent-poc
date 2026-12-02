@@ -7,6 +7,9 @@ reads the results, may call more tools, and then gives a DECISION with reasons, 
              -> LLM -> "call search_documents('cost-of-living floor')" -> we run it -> result back to LLM
              -> LLM -> final answer  -> guardrails check every number against the tool results
 
+Small local models are unreliable at choosing tools, so the agent first runs the obvious lookups for the question
+itself (like the retrieval step of RAG); the LLM reasons over real data and can still call more tools.
+
 This is the "ReAct" / function-calling pattern behind Copilot Studio, Azure AI Foundry agents and
 OpenAI Assistants. The planning agents (poc/agents/) prepared the official plan; this agent lets
 the CFO interrogate, stress-test and change that plan.
@@ -26,7 +29,9 @@ You make and defend quarter-on-quarter investment decisions for {DECISION_QUARTE
 salary hikes and new-joiner bands, insourcing vs outsourcing, and competency (training) investment.
 
 How you work:
-- ALWAYS call tools to get numbers. Never guess or invent a number. Money is in INR lakhs (100 lakhs = 1 crore).
+- ALWAYS call tools to get numbers. Never guess or invent a number.
+- Quote numbers EXACTLY as the tools return them: money stays in INR lakhs with the same decimals. Never convert to crores, never round, never do your own arithmetic.
+- Cite only chunk ids that search_documents returned in this conversation.
 - Start with get_current_plan for the topic, then use simulate_* tools to test the option the user asks about,
   search_documents for policies or strategy, and rerun_plan_with_budget for budget what-ifs.
 - Compare the option against the agent's current plan (cost, risk, policy limits) before deciding.
@@ -238,6 +243,78 @@ def run_tool(name, arguments):
 
 
 # ------------------------------------------------------------------------------------- the agent loop
+# ------------------------------------------------------------------------------------- automatic first lookups
+# Small local models are unreliable at choosing tools. So, like a retrieval step in RAG, the agent first runs the
+# obvious tools for the question itself; the LLM then reasons over real results and can still call more tools.
+FAMILY_ALIASES = [("ai/ml", "AI/ML Engineering"), ("aiml", "AI/ML Engineering"), ("machine learning", "AI/ML Engineering"),
+                  ("data eng", "Data Engineering"), ("cloud & devops", "Cloud & DevOps"), ("devops", "Cloud & DevOps"),
+                  ("cloud", "Cloud & DevOps"), ("app dev", "Application Development"),
+                  ("application", "Application Development"), ("qa", "QA & Testing"), ("testing", "QA & Testing"),
+                  ("tester", "QA & Testing"), ("it support", "IT Support"), ("support", "IT Support"),
+                  ("data", "Data Engineering")]
+SKILL_ALIASES = [("generative", "Generative AI"), ("genai", "Generative AI"), ("gen ai", "Generative AI"),
+                 ("analytics", "Data & Analytics"), ("data", "Data & Analytics"), ("cloud", "Cloud Native"),
+                 ("cyber", "Cybersecurity"), ("security", "Cybersecurity"), ("core app", "Core App Development"),
+                 ("legacy", "Legacy Platforms")]
+
+
+def _find(q, aliases):
+    return next((name for alias, name in aliases if re.search(r"(?<![a-z])" + re.escape(alias), q)), None)
+
+
+def plan_first_lookups(question):
+    """Pick the obvious tool calls for a question: [(tool_name, arguments_dict), ...]."""
+    q = question.lower()
+    pct = re.search(r"(\d+(?:\.\d+)?)\s*%", q)
+    amount = re.search(r"(\d+(?:\.\d+)?)\s*(crore|cr\b|lakh|lakhs|l\b)", q)
+    lakhs = None if not amount else float(amount.group(1)) * (100 if amount.group(2).startswith("cr") else 1)
+    if re.search(r"train|learn|upskill|reskill|competenc|skill|academy|l&d", q):
+        topic = "competency"
+    elif re.search(r"outsourc|insourc|vendor|sourcing|partner", q):
+        topic = "sourcing"
+    elif re.search(r"hike|salary|salaries|pay|increment|raise|band|attrition|compensation|joiner", q):
+        topic = "compensation"
+    else:
+        topic = "portfolio"
+    calls = [("get_current_plan", {"topic": topic})]
+    if "budget" in q and lakhs:
+        key = "learning_budget_lakhs" if topic == "competency" else "salary_budget_lakhs"
+        calls.append(("rerun_plan_with_budget", {key: lakhs}))
+    elif topic == "compensation" and pct and _find(q, FAMILY_ALIASES):
+        calls.append(("simulate_salary_hike", {"role_family": _find(q, FAMILY_ALIASES), "hike_pct": float(pct.group(1))}))
+    elif topic == "sourcing" and pct and _find(q, FAMILY_ALIASES):
+        calls.append(("simulate_outsourcing", {"role_family": _find(q, FAMILY_ALIASES), "outsource_pct": float(pct.group(1))}))
+    elif topic == "competency" and lakhs and _find(q, SKILL_ALIASES):
+        calls.append(("simulate_training_spend", {"skill_area": _find(q, SKILL_ALIASES), "spend_lakhs": lakhs}))
+    policy_query = {"compensation": "minimum salary increase floor, cap, replacement cost of attrition, backfill",
+                    "sourcing": "maximum outsourcing share, pace of change, quality floor, rework cost",
+                    "competency": "learning budget split, current business share, payback within quarters",
+                    "portfolio": "EBITDA margin guidance FY27"}[topic]
+    calls.append(("search_documents", {"query": policy_query}))
+    return calls
+
+
+def _run_first_lookups(question, messages, steps, state, on_step):
+    calls = [{"id": f"auto_{i}", "name": n, "arguments": json.dumps(a)} for i, (n, a) in enumerate(plan_first_lookups(question))]
+    messages.append({"role": "assistant", "content": None, "tool_calls": [
+        {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}} for c in calls]})
+    for c in calls:
+        _record(c, messages, steps, state, on_step, auto=True)
+
+
+def _record(c, messages, steps, state, on_step, auto=False):
+    result = run_tool(c["name"], c["arguments"])
+    payload = json.dumps(result, default=str)
+    state["evidence"] += "\n" + payload
+    if c["name"] == "search_documents" and isinstance(result, list):
+        state["chunks"] |= {h["id"] for h in result}
+    step = {"tool": c["name"], "arguments": c["arguments"], "result": result, "auto": auto}
+    steps.append(step)
+    if on_step:
+        on_step(step)
+    messages.append({"role": "tool", "tool_call_id": c["id"], "content": payload[:6000]})
+
+
 NUDGE = ("You answered without calling any tool, so your numbers cannot be trusted. Call the tools now: start with "
          "get_current_plan for the topic, then the matching simulate_* tool with the values from the question "
          "(e.g. simulate_salary_hike with the role family and hike %), or rerun_plan_with_budget for budget changes. "
@@ -260,16 +337,7 @@ def _loop(messages, steps, state, on_step, max_steps, nudges_left):
         messages.append({"role": "assistant", "content": text or None, "tool_calls": [
             {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}} for c in calls]})
         for c in calls:
-            result = run_tool(c["name"], c["arguments"])
-            payload = json.dumps(result, default=str)
-            state["evidence"] += "\n" + payload
-            if c["name"] == "search_documents" and isinstance(result, list):
-                state["chunks"] |= {h["id"] for h in result}
-            step = {"tool": c["name"], "arguments": c["arguments"], "result": result}
-            steps.append(step)
-            if on_step:
-                on_step(step)
-            messages.append({"role": "tool", "tool_call_id": c["id"], "content": payload[:6000]})
+            _record(c, messages, steps, state, on_step)
     return text or "I could not finish within the step limit. Please ask a narrower question."
 
 
@@ -286,7 +354,8 @@ def ask(question, history=None, on_step=None):
     on_step(step_dict) is called after each tool call so a UI can show progress live."""
     messages = [{"role": "system", "content": SYSTEM}] + (history or []) + [{"role": "user", "content": question}]
     steps, state = [], {"evidence": "", "chunks": set()}
-    text = _loop(messages, steps, state, on_step, MAX_STEPS, nudges_left=2)
+    _run_first_lookups(question, messages, steps, state, on_step)     # real data before any reasoning
+    text = _loop(messages, steps, state, on_step, MAX_STEPS, nudges_left=0)
     g, unsupported, c_score, cited = _check(text, state, question)
 
     retries = 0

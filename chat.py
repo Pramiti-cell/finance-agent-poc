@@ -19,7 +19,7 @@ if __name__ == "__main__":
         q = input("You: ").strip()
         if q.lower() in ("exit", "quit", ""):
             break
-        r = decision_agent.ask(q, history, on_step=lambda s: print(f"   🔧 {s['tool']}({s['arguments']})"))
+        r = decision_agent.ask(q, history, on_step=lambda s: print(f"   {'📥 auto ' if s.get('auto') else '🔧 agent'} {s['tool']}({s['arguments']})"))
         if not r["verified"]:
             print("\n   ⚠️  UNVERIFIED: this answer failed the hallucination check - do not rely on it.")
         print(f"\nAgent:\n{r['answer']}\n")
