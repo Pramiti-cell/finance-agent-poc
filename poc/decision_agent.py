@@ -1,0 +1,281 @@
+"""The DECISION AGENT you talk to: an autonomous, tool-using AI agent for the Finance team.
+
+You ask a question in plain English ("Should we cut QA hikes to 1%?"). The LLM decides which tools to call,
+reads the results, may call more tools, and then gives a DECISION with reasons, risks and citations.
+
+    question -> LLM -> "call simulate_salary_hike(QA & Testing, 1.0)" -> we run it -> result back to LLM
+             -> LLM -> "call search_documents('cost-of-living floor')" -> we run it -> result back to LLM
+             -> LLM -> final answer  -> guardrails check every number against the tool results
+
+This is the "ReAct" / function-calling pattern behind Copilot Studio, Azure AI Foundry agents and
+OpenAI Assistants. The planning agents (poc/agents/) prepared the official plan; this agent lets
+the CFO interrogate, stress-test and change that plan.
+"""
+import json
+import re
+
+import pandas as pd
+
+from poc import db, guardrails, llm, retriever, rules
+from poc.config import DECISION_QUARTER, ROLE_FAMILIES, SKILL_AREAS
+
+MAX_STEPS = 8
+
+SYSTEM = f"""You are the Investment Decision Agent for the CFO of Acme Technologies (Digital Engineering business unit).
+You make and defend quarter-on-quarter investment decisions for {DECISION_QUARTER} on three topics:
+salary hikes and new-joiner bands, insourcing vs outsourcing, and competency (training) investment.
+
+How you work:
+- ALWAYS call tools to get numbers. Never guess or invent a number. Money is in INR lakhs (100 lakhs = 1 crore).
+- Start with get_current_plan for the topic, then use simulate_* tools to test the option the user asks about,
+  search_documents for policies or strategy, and rerun_plan_with_budget for budget what-ifs.
+- Compare the option against the agent's current plan (cost, risk, policy limits) before deciding.
+- Answer in this format:
+  Decision: <one clear sentence: approve / reject / modify, with the number you recommend>
+  Why: 2-4 bullets with numbers copied exactly from tool results
+  Risks: 1-2 bullets
+  Sources: chunk ids from search_documents in square brackets, e.g. [HR_Compensation_Policy_FY27#p1-c3]
+Keep it under 200 words. If a question is outside these topics, say so briefly.
+
+Role families: {", ".join(ROLE_FAMILIES)}.
+Skill areas: {", ".join(SKILL_AREAS)}."""
+
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "get_current_plan",
+        "description": "The official plan the planning agents prepared for this quarter, with key numbers per role family or skill area.",
+        "parameters": {"type": "object", "properties": {
+            "topic": {"type": "string", "enum": ["compensation", "sourcing", "competency", "portfolio"]}},
+            "required": ["topic"]}}},
+    {"type": "function", "function": {
+        "name": "simulate_salary_hike",
+        "description": "Predict cost and attrition if a role family gets a given salary hike %. Compares with the plan.",
+        "parameters": {"type": "object", "properties": {
+            "role_family": {"type": "string", "enum": ROLE_FAMILIES},
+            "hike_pct": {"type": "number", "description": "0 to 15"}},
+            "required": ["role_family", "hike_pct"]}}},
+    {"type": "function", "function": {
+        "name": "simulate_outsourcing",
+        "description": "Predict cost and delivery quality if a role family outsources a given % of its capacity.",
+        "parameters": {"type": "object", "properties": {
+            "role_family": {"type": "string", "enum": ROLE_FAMILIES},
+            "outsource_pct": {"type": "number", "description": "0 to 95"}},
+            "required": ["role_family", "outsource_pct"]}}},
+    {"type": "function", "function": {
+        "name": "simulate_training_spend",
+        "description": "Predict the 4-quarter margin uplift and ROI of spending a given amount (INR lakhs per quarter) on a skill area.",
+        "parameters": {"type": "object", "properties": {
+            "skill_area": {"type": "string", "enum": SKILL_AREAS},
+            "spend_lakhs": {"type": "number", "description": "0 to 130"}},
+            "required": ["skill_area", "spend_lakhs"]}}},
+    {"type": "function", "function": {
+        "name": "rerun_plan_with_budget",
+        "description": "Re-run all planning agents with a different salary-increase budget and/or learning budget (INR lakhs) and return the new plan.",
+        "parameters": {"type": "object", "properties": {
+            "salary_budget_lakhs": {"type": "number"}, "learning_budget_lakhs": {"type": "number"}}}}},
+    {"type": "function", "function": {
+        "name": "search_documents",
+        "description": "Search company policies, market reports, investor documents and the finance plan. Returns chunks with ids to cite.",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "check_policy_rules",
+        "description": "Business-rule findings (BLOCK / WARN / INFO) raised on the current plan for a topic.",
+        "parameters": {"type": "object", "properties": {
+            "topic": {"type": "string", "enum": ["compensation", "sourcing", "competency", "portfolio"]}},
+            "required": ["topic"]}}},
+    {"type": "function", "function": {
+        "name": "get_quarterly_trends",
+        "description": "Last 8 quarters of revenue, workforce cost, vendor spend, L&D spend, EBITDA margin and attrition.",
+        "parameters": {"type": "object", "properties": {}}}},
+]
+
+
+# ------------------------------------------------------------------------------------- tool implementations
+def _match(name, options):
+    """Forgiving name matching: 'QA' -> 'QA & Testing', 'genai' -> 'Generative AI'."""
+    n = re.sub(r"[^a-z]", "", str(name).lower())
+    for o in options:
+        if re.sub(r"[^a-z]", "", o.lower()) == n:
+            return o
+    for o in options:
+        oo = re.sub(r"[^a-z]", "", o.lower())
+        if n and (n in oo or oo.startswith(n[:4])):
+            return o
+    if "genai" in n or "generative" in n:
+        return "Generative AI"
+    raise ValueError(f"Unknown name '{name}'. Use one of: {options}")
+
+
+def _nearest(df, col, value):
+    return df.iloc[(df[col] - value).abs().argsort()].iloc[0]
+
+
+def _r(x, n=1):
+    return round(float(x), n)
+
+
+def get_current_plan(topic):
+    if topic == "portfolio":
+        return db.load("portfolio_summary").drop(columns=["run_id"]).iloc[0].to_dict()
+    cols = {"compensation": ["item", "hike_pct", "market_movement_pct", "predicted_attrition_pct", "expected_leavers",
+                             "hike_cost_lakhs", "total_cost_lakhs", "midpoint_adjust_pct", "inversion_risk_pct"],
+            "sourcing": ["item", "direction", "current_share_pct", "recommended_share_pct", "predicted_quality",
+                         "saving_lakhs", "max_share_pct"],
+            "competency": ["item", "decision", "last_quarter_spend_lakhs", "recommended_spend_lakhs",
+                           "demand_growth_pct", "expected_return_lakhs", "roi_pct"]}[topic]
+    prefix = {"compensation": "comp", "sourcing": "src", "competency": "skl"}[topic]
+    summary = db.load(f"{prefix}_summary").drop(columns=["run_id"]).iloc[0].to_dict()
+    return {"summary": {k: (_r(v, 2) if isinstance(v, float) else v) for k, v in summary.items()},
+            "plan": db.load(f"{prefix}_recommendation")[cols].to_dict("records")}
+
+
+def simulate_salary_hike(role_family, hike_pct):
+    fam = _match(role_family, ROLE_FAMILIES)
+    scen = db.load("comp_scenarios")
+    s = scen[scen.role_family == fam]
+    row = _nearest(s, "hike_pct", hike_pct)
+    plan = db.load("comp_recommendation").set_index("item").loc[fam]
+    pick = s[s.hike_pct == plan.hike_pct].iloc[0]
+    return {"role_family": fam, "hike_pct": _r(row.hike_pct), "headcount": int(row.headcount),
+            "hike_cost_lakhs": _r(row.hike_cost_lakhs), "predicted_attrition_pct": _r(row.predicted_attrition_rate * 100),
+            "expected_leavers": _r(row.expected_leavers), "attrition_cost_lakhs": _r(row.attrition_cost_lakhs),
+            "total_cost_lakhs": _r(row.total_cost_lakhs),
+            "total_cost_range_lakhs": f"{row.total_cost_p10:.1f} to {row.total_cost_p90:.1f}",
+            "plan_hike_pct": _r(plan.hike_pct), "plan_total_cost_lakhs": _r(pick.total_cost_lakhs),
+            "extra_total_cost_vs_plan_lakhs": _r(row.total_cost_lakhs - pick.total_cost_lakhs),
+            "extra_leavers_vs_plan": _r(row.expected_leavers - pick.expected_leavers),
+            "policy_floor_pct": _r(plan.min_hike_pct), "policy_cap_pct": _r(plan.max_hike_pct),
+            "within_policy": bool(plan.min_hike_pct <= row.hike_pct <= plan.max_hike_pct)}
+
+
+def simulate_outsourcing(role_family, outsource_pct):
+    fam = _match(role_family, ROLE_FAMILIES)
+    scen = db.load("src_scenarios")
+    s = scen[scen.role_family == fam]
+    row = _nearest(s, "outsource_share", outsource_pct / 100)
+    plan = db.load("src_recommendation").set_index("item").loc[fam]
+    pick = _nearest(s, "outsource_share", plan.recommended_share_pct / 100)
+    now = _nearest(s, "outsource_share", plan.current_share_pct / 100)
+    change = abs(row.outsource_share * 100 - plan.current_share_pct)
+    return {"role_family": fam, "outsource_pct": _r(row.outsource_share * 100, 0),
+            "predicted_quality": _r(row.predicted_quality), "total_cost_lakhs": _r(row.total_cost_lakhs),
+            "total_cost_range_lakhs": f"{row.total_cost_p10:.1f} to {row.total_cost_p90:.1f}",
+            "current_outsource_pct": int(plan.current_share_pct), "plan_outsource_pct": int(plan.recommended_share_pct),
+            "plan_total_cost_lakhs": _r(pick.total_cost_lakhs), "today_total_cost_lakhs": _r(now.total_cost_lakhs),
+            "saving_vs_today_lakhs": _r(now.total_cost_lakhs - row.total_cost_lakhs),
+            "saving_vs_plan_lakhs": _r(pick.total_cost_lakhs - row.total_cost_lakhs),
+            "policy_max_outsource_pct": int(plan.max_share_pct), "policy_max_change_pp_per_quarter": _r(plan.max_shift_pp),
+            "quality_floor": _r(plan.min_quality_score),
+            "within_policy": bool(row.outsource_share * 100 <= plan.max_share_pct + 1e-6 and change <= plan.max_shift_pp + 1e-6
+                                  and row.predicted_quality >= plan.min_quality_score)}
+
+
+def simulate_training_spend(skill_area, spend_lakhs):
+    area = _match(skill_area, SKILL_AREAS)
+    scen = db.load("skl_scenarios")
+    s = scen[scen.skill_area == area]
+    row = _nearest(s, "spend_lakhs", spend_lakhs)
+    plan = db.load("skl_recommendation").set_index("item").loc[area]
+    pick = s[s.spend_lakhs == plan.recommended_spend_lakhs].iloc[0]
+    return {"skill_area": area, "spend_lakhs": _r(row.spend_lakhs), "demand_growth_pct": _r(row.demand_growth_pct),
+            "expected_return_4q_lakhs": _r(row.expected_return_lakhs),
+            "return_range_lakhs": f"{row.return_p10:.1f} to {row.return_p90:.1f}",
+            "net_gain_lakhs": _r(row.expected_return_lakhs - row.spend_lakhs),
+            "roi_pct": _r((row.expected_return_lakhs / row.spend_lakhs - 1) * 100) if row.spend_lakhs else 0.0,
+            "pays_back_in_4_quarters": bool(row.expected_return_lakhs >= row.spend_lakhs),
+            "plan_spend_lakhs": _r(plan.recommended_spend_lakhs), "plan_net_gain_lakhs": _r(pick.expected_return_lakhs - pick.spend_lakhs),
+            "last_quarter_spend_lakhs": _r(plan.last_quarter_spend_lakhs),
+            "policy_max_spend_lakhs": (cap := _r(db.load("skl_summary").budget_lakhs.iloc[0] * plan.max_single_area_share_pct / 100)),
+            "within_policy": bool(row.spend_lakhs <= cap)}
+
+
+def rerun_plan_with_budget(salary_budget_lakhs=None, learning_budget_lakhs=None):
+    from poc.agents import supervisor        # imported here to keep startup fast
+    overrides = {k: v for k, v in {"hike_budget_lakhs": salary_budget_lakhs, "ld_budget_lakhs": learning_budget_lakhs}.items() if v}
+    with llm.offline():                      # re-planning is pure maths; no need for LLM calls
+        r = supervisor.run_all(overrides, save=False, quiet=True)
+    comp, skl = r["compensation"], r["competency"]
+    return {"new_plan": {
+        "salary_budget_lakhs": comp["summary"]["budget_lakhs"],
+        "hikes_pct": {i["item"]: i["hike_pct"] for i in comp["items"]},
+        "total_hike_cost_lakhs": comp["summary"]["total_hike_cost_lakhs"],
+        "expected_leavers": comp["summary"]["total_expected_leavers"],
+        "attrition_cost_lakhs": comp["summary"]["total_attrition_cost_lakhs"],
+        "learning_budget_lakhs": skl["summary"]["budget_lakhs"],
+        "learning_spend_lakhs": {i["item"]: i["recommended_spend_lakhs"] for i in skl["items"]},
+        "projected_ebitda_margin_pct": r["portfolio"]["projected_ebitda_margin_pct"],
+        "warnings": [f["message"] for f in comp["findings"] + skl["findings"] + r["findings"] if f["severity"] in ("BLOCK", "WARN")]},
+        "current_plan": {k: get_current_plan("portfolio")[k] for k in
+                         ("salary_hike_cost_lakhs", "expected_leavers", "learning_spend_lakhs", "projected_ebitda_margin_pct")}}
+
+
+def search_documents(query):
+    return [{"id": h["id"], "source": h["source"], "page": h["page"], "text": " ".join(h["text"].split())[:500]}
+            for h in retriever.search(query, k=4)]
+
+
+def check_policy_rules(topic):
+    f = db.load("rule_findings").dropna(subset=["rule_id"])
+    f = f[f.agent == topic]
+    return f[["severity", "item", "message", "policy_ref"]].to_dict("records") or [{"message": "No rules fired."}]
+
+
+def get_quarterly_trends():
+    return db.load("excel_pnl_quarterly").to_dict("records")
+
+
+IMPLEMENTATIONS = {f.__name__: f for f in (get_current_plan, simulate_salary_hike, simulate_outsourcing,
+                                            simulate_training_spend, rerun_plan_with_budget, search_documents,
+                                            check_policy_rules, get_quarterly_trends)}
+
+
+def run_tool(name, arguments):
+    try:
+        args = json.loads(arguments) if isinstance(arguments, str) else (arguments or {})
+        return IMPLEMENTATIONS[name](**args)
+    except Exception as e:                    # tell the LLM what went wrong so it can fix its call
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+# ------------------------------------------------------------------------------------- the agent loop
+def ask(question, history=None, on_step=None):
+    """Run the agent on one question. history = earlier [{"role","content"}] turns (for follow-ups).
+    on_step(step_dict) is called after each tool call so a UI can show progress live."""
+    messages = [{"role": "system", "content": SYSTEM}] + (history or []) + [{"role": "user", "content": question}]
+    steps, evidence_text, chunk_ids = [], "", set()
+    for _ in range(MAX_STEPS):
+        text, calls = llm.chat_with_tools(messages, TOOLS)
+        if not calls:
+            break
+        messages.append({"role": "assistant", "content": text or None, "tool_calls": [
+            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}} for c in calls]})
+        for c in calls:
+            result = run_tool(c["name"], c["arguments"])
+            payload = json.dumps(result, default=str)
+            evidence_text += "\n" + payload
+            if c["name"] == "search_documents" and isinstance(result, list):
+                chunk_ids |= {h["id"] for h in result}
+            step = {"tool": c["name"], "arguments": c["arguments"], "result": result}
+            steps.append(step)
+            if on_step:
+                on_step(step)
+            messages.append({"role": "tool", "tool_call_id": c["id"], "content": payload[:6000]})
+    else:
+        text = text or "I could not finish within the step limit. Please ask a narrower question."
+
+    # GUARDRAILS: every number must come from a tool result; every citation must be a chunk it actually saw
+    g, unsupported = guardrails.groundedness(text, evidence_text + "\n" + question)
+    c_score, cited = guardrails.citation_accuracy(text, chunk_ids) if chunk_ids else (1.0, [])
+    if (g < 0.9 or c_score < 1.0) and steps:
+        messages.append({"role": "assistant", "content": text})
+        messages.append({"role": "user", "content": (
+            f"Review failed. These numbers are not in any tool result: {unsupported}. Invalid citations: "
+            f"{[x for x in cited if x not in chunk_ids]}. Rewrite the answer using only numbers from the tool results.")})
+        retry, _ = llm.chat_with_tools(messages, TOOLS)
+        if retry:
+            g2, un2 = guardrails.groundedness(retry, evidence_text + "\n" + question)
+            c2, cited2 = guardrails.citation_accuracy(retry, chunk_ids) if chunk_ids else (1.0, [])
+            if g2 >= g:
+                text, g, unsupported, c_score, cited = retry, g2, un2, c2, cited2
+    return {"answer": text, "steps": steps, "groundedness": g, "unsupported_numbers": unsupported,
+            "citation_accuracy": c_score, "citations": cited, "llm": llm.model_name()}

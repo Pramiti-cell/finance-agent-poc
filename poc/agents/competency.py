@@ -181,6 +181,8 @@ def run(trace, context=None):
 
     t = time.time()
     data = fetch_data()
+    if (context or {}).get("ld_budget_lakhs"):              # what-if override from the decision agent
+        data["budget_lakhs"] = float(context["ld_budget_lakhs"])
     trace.log(AGENT, "Fetch budget, last spend, demand outlook", "SQL warehouse",
               f"budget={data['budget_lakhs']:.0f} lakhs, demand from investor deck table", t)
 

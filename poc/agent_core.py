@@ -25,13 +25,14 @@ MEMO_SYSTEM = ("You are a finance analyst AI agent writing a decision memo for t
 class Trace:
     """Records every step the agents take - shown on the dashboard ("agent reasoning trace")."""
 
-    def __init__(self):
-        self.steps = []
+    def __init__(self, quiet=False):
+        self.steps, self.quiet = [], quiet
 
     def log(self, agent, step, tool, detail, started):
         self.steps.append({"agent": agent, "step": step, "tool": tool, "detail": detail,
                            "seconds": round(time.time() - started, 2)})
-        print(f"  [{agent[:11]:<11}] {step:<36} via {tool:<30} {detail}")
+        if not self.quiet:
+            print(f"  [{agent[:11]:<11}] {step:<36} via {tool:<30} {detail}")
 
 
 def _norm(text):

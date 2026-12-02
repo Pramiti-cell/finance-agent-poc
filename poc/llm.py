@@ -7,12 +7,27 @@ With LLM_PROVIDER=offline, chat() returns None and callers use a deterministic f
 import json
 import os
 import re
+from contextlib import contextmanager
 
 from openai import OpenAI
 
 
+_FORCE_OFFLINE = False
+
+
 def provider() -> str:
-    return os.getenv("LLM_PROVIDER", "offline").lower()
+    return "offline" if _FORCE_OFFLINE else os.getenv("LLM_PROVIDER", "offline").lower()
+
+
+@contextmanager
+def offline():
+    """Temporarily run without the LLM (used for fast what-if re-planning inside the chat agent)."""
+    global _FORCE_OFFLINE
+    old, _FORCE_OFFLINE = _FORCE_OFFLINE, True
+    try:
+        yield
+    finally:
+        _FORCE_OFFLINE = old
 
 
 def model_name() -> str:
@@ -49,3 +64,25 @@ def chat(system: str, user: str, json_mode: bool = False, temperature: float = 0
         return json.loads(m.group(0)) if m else None
     except json.JSONDecodeError:
         return None
+
+
+def chat_with_tools(messages, tools, temperature=0.0):
+    """One step of a tool-using agent. Returns (text, tool_calls) where tool_calls = [{"id","name","arguments"}].
+
+    The model either answers (text) or asks us to run tools (tool_calls). Same API for Ollama, Groq,
+    OpenAI and Azure OpenAI ("function calling").
+    """
+    client = _client()
+    if client is None:
+        raise RuntimeError("No LLM configured (LLM_PROVIDER=offline). See GUIDE.md section 7.")
+    resp = client.chat.completions.create(model=model_name(), messages=messages, tools=tools,
+                                          tool_choice="auto", temperature=temperature, timeout=300)
+    msg = resp.choices[0].message
+    calls = [{"id": c.id, "name": c.function.name, "arguments": c.function.arguments or "{}"}
+             for c in (msg.tool_calls or [])]
+    text = msg.content or ""
+    if not calls:   # some small models write the tool call as JSON text instead of using the API field
+        m = re.search(r'\{\s*"name"\s*:\s*"(\w+)"\s*,\s*"arguments"\s*:\s*(\{.*\})\s*\}', text, re.S)
+        if m:
+            calls, text = [{"id": "call_0", "name": m.group(1), "arguments": m.group(2)}], ""
+    return text.strip(), calls

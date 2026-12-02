@@ -14,14 +14,15 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from poc import db, llm, qa  # noqa: E402
+from poc import db, decision_agent, llm, qa  # noqa: E402
 from poc.config import DB_PATH, DECISION_QUARTER, OUR_BU, USE_CASES  # noqa: E402
 
 # categorical palette, fixed order (validated for colour-vision deficiency); a colour always follows its entity
 PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
 BLUE, ORANGE, AQUA = PALETTE[:3]
 SEVERITY_ICON = {"BLOCK": "⛔ BLOCK", "WARN": "⚠️ WARN", "INFO": "ℹ️ INFO"}
-PAGES = ["🏠 Portfolio overview", "💰 Salary hikes & bands", "🏢 Insource vs outsource", "🎓 Competency investment",
+CHAT = "🤖 Ask the decision agent"
+PAGES = [CHAT, "🏠 Portfolio overview", "💰 Salary hikes & bands", "🏢 Insource vs outsource", "🎓 Competency investment",
          "📈 Quarterly trends", "⚖️ Rules & risks", "🤖 Agent trace", "💬 Ask the documents", "📏 Quality KPIs"]
 
 st.set_page_config(page_title="Investment Insights Agent", page_icon="📊", layout="wide")
@@ -73,6 +74,66 @@ def cr(lakhs):
     return f"₹{lakhs / 100:,.1f} Cr"
 
 
+EXAMPLES = ["Should we cut QA & Testing hikes to 1% to save money?",
+            "The CFO wants to cut the salary budget to 1300 lakhs. What changes and is it wise?",
+            "Should we outsource 70% of Application Development?",
+            "Is it worth spending 130 lakhs on Generative AI training this quarter?",
+            "Give me this quarter's investment decisions in 5 bullet points."]
+
+
+def render_chat():
+    st.title("🤖 Ask the decision agent")
+    st.caption("An AI agent that answers investment questions by calling tools (plan data, simulations, policy search, "
+               "re-planning) and gives a decision with reasons, risks and sources. Every number is checked against "
+               "what the tools returned.")
+    if llm.provider() == "offline":
+        st.warning("The decision agent needs an LLM (its 'brain'), and none is switched on (`LLM_PROVIDER=offline`).")
+        st.markdown("**Fastest way (free, local):** in the Codespace terminal run `bash setup_llm.sh`, then restart "
+                    "the dashboard. Or use a hosted API key - see GUIDE.md section 7.")
+        st.stop()
+    st.session_state.setdefault("chat", [])
+    cols = st.columns(len(EXAMPLES))
+    pressed = [c.button(q, use_container_width=True) for c, q in zip(cols, EXAMPLES)]   # draw all buttons
+    clicked = next((q for q, hit in zip(EXAMPLES, pressed) if hit), None)
+    for m in st.session_state.chat:
+        with st.chat_message(m["role"]):
+            st.markdown(m["content"].replace("\n", "  \n"))
+            if m.get("steps") is not None:
+                show_steps(m)
+    question = st.chat_input("Ask about salary hikes, outsourcing, training investment, budgets...") or clicked
+    if question:
+        with st.chat_message("user"):
+            st.markdown(question)
+        with st.chat_message("assistant"):
+            with st.status("Agent is working...", expanded=True) as status:
+                on_step = lambda s: status.write(f"🔧 `{s['tool']}` {s['arguments']}")
+                history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.chat[-6:]]
+                try:
+                    r = decision_agent.ask(question, history, on_step)
+                except Exception as e:
+                    status.update(label="LLM call failed", state="error")
+                    st.error(f"{type(e).__name__}: {e}. Is the LLM running? (Ollama: run `ollama serve &`)")
+                    st.stop()
+                status.update(label=f"Done - {len(r['steps'])} tool calls", state="complete", expanded=False)
+            st.markdown(r["answer"].replace("\n", "  \n"))
+            show_steps(r)
+        st.session_state.chat += [{"role": "user", "content": question},
+                                  {"role": "assistant", "content": r["answer"], "steps": r["steps"],
+                                   "groundedness": r["groundedness"], "citation_accuracy": r["citation_accuracy"],
+                                   "unsupported_numbers": r["unsupported_numbers"], "llm": r["llm"]}]
+
+
+def show_steps(r):
+    badge = "✅" if r["groundedness"] >= 0.9 else "⚠️"
+    st.caption(f"{badge} groundedness {r['groundedness']:.0%} · citation accuracy {r['citation_accuracy']:.0%}"
+               + (f" · unsupported numbers: {r['unsupported_numbers']}" if r["unsupported_numbers"] else "")
+               + f" · LLM: {r['llm']}")
+    with st.expander(f"How the agent worked this out ({len(r['steps'])} tool calls)"):
+        for i, s in enumerate(r["steps"], 1):
+            st.markdown(f"**{i}. `{s['tool']}`** `{s['arguments']}`")
+            st.json(s["result"], expanded=False)
+
+
 # ------------------------------------------------------------------ guard: has the pipeline run?
 if not DB_PATH.exists() or "portfolio_summary" not in db.tables():
     st.title("📊 Workforce Investment Insights Agent")
@@ -89,15 +150,19 @@ with st.sidebar:
     st.divider()
     m = load("memo").iloc[0]
     st.caption(f"Decision quarter: **{DECISION_QUARTER}**  \nBusiness unit: **{OUR_BU}**  \n"
-               f"Run: `{m.run_id}`  \nLLM: `{m.llm}`")
+               f"Run: `{m.run_id}`  \nPlan written with LLM: `{m.llm}`  \nChat agent LLM: `{llm.model_name()}`")
     if st.button("🔄 Re-run agents", use_container_width=True):
         run_pipeline()
         st.rerun()
 
+if page == CHAT:
+    render_chat()
+    st.stop()
+
 p = load("portfolio_summary").iloc[0]
 
 # ================================================================== 1. portfolio overview
-if page == PAGES[0]:
+if page == PAGES[1]:
     st.title("🏠 Portfolio investment plan")
     st.caption(f"Three specialist agents and one supervisor agent prepared this plan for {DECISION_QUARTER}.")
     k = st.columns(5)
@@ -125,7 +190,7 @@ if page == PAGES[0]:
         st.info("Use the pages on the left to see each decision, the evidence, and the what-if explorers.")
 
 # ================================================================== 2. salary hikes & bands (use case 3)
-elif page == PAGES[1]:
+elif page == PAGES[2]:
     st.title("💰 Salary hikes & new-joiner bands")
     st.caption(USE_CASES["compensation"])
     rec, summ = load("comp_recommendation"), load("comp_summary").iloc[0]
@@ -198,7 +263,7 @@ elif page == PAGES[1]:
         show_findings("compensation")
 
 # ================================================================== 3. insource vs outsource (use case 1)
-elif page == PAGES[2]:
+elif page == PAGES[3]:
     st.title("🏢 Insource vs outsource")
     st.caption(USE_CASES["sourcing"])
     rec, summ = load("src_recommendation"), load("src_summary").iloc[0]
@@ -255,7 +320,7 @@ elif page == PAGES[2]:
         show_findings("sourcing")
 
 # ================================================================== 4. competency investment (use case 2)
-elif page == PAGES[3]:
+elif page == PAGES[4]:
     st.title("🎓 Competency development investment")
     st.caption(USE_CASES["competency"])
     rec, summ, strat = load("skl_recommendation"), load("skl_summary").iloc[0], load("skl_strategies")
@@ -310,7 +375,7 @@ elif page == PAGES[3]:
         show_findings("competency")
 
 # ================================================================== 5. quarterly trends (Q-o-Q)
-elif page == PAGES[4]:
+elif page == PAGES[5]:
     st.title("📈 Quarter-on-quarter trends")
     st.caption("Historic patterns the agents learn from. Each chart has one measure, so scales are never mixed.")
     pnl = load("excel_pnl_quarterly")
@@ -355,7 +420,7 @@ elif page == PAGES[4]:
                     use_container_width=True)
 
 # ================================================================== 6. rules
-elif page == PAGES[5]:
+elif page == PAGES[6]:
     st.title("⚖️ Rules & risks")
     st.write("Business rules live in `config/rules_*.yaml` (Drools-style) and can be edited without code changes. "
              "Each finding cites the policy behind it.")
@@ -367,7 +432,7 @@ elif page == PAGES[5]:
                  hide_index=True, use_container_width=True)
 
 # ================================================================== 7. agent trace
-elif page == PAGES[6]:
+elif page == PAGES[7]:
     st.title("🤖 Agent trace")
     st.markdown("**Supervisor** → **compensation** → (hands its hikes to) **sourcing** → **competency** → "
                 "**portfolio check** → executive memo. Every step is logged below, which makes the system auditable.")
@@ -379,7 +444,7 @@ elif page == PAGES[6]:
                "(offline mode, or the LLM's answer was rejected) · llm_rejected = a hallucination was caught")
 
 # ================================================================== 8. ask the documents
-elif page == PAGES[7]:
+elif page == PAGES[8]:
     st.title("💬 Ask the documents")
     st.write(f"RAG question answering over all finance documents (hybrid search). LLM in use: `{llm.provider()}`.")
     q = st.text_input("Ask a question", "How much of our AI/ML capacity may be outsourced?")
@@ -393,7 +458,7 @@ elif page == PAGES[7]:
                      use_container_width=True)
 
 # ================================================================== 9. KPIs
-elif page == PAGES[8]:
+elif page == PAGES[9]:
     st.title("📏 Quality KPIs")
     if "kpis" not in db.tables():
         st.warning("Run `python step5_evaluate.py` to compute KPIs.")

@@ -71,19 +71,23 @@ def template_memo(p, comp, src, skl):
         "- CFO to approve the three plans; HR, Procurement and L&D to execute; agents re-run next quarter."])
 
 
-def run_all():
-    trace, run_id = agent_core.Trace(), datetime.now().strftime("%Y%m%d-%H%M%S")
-    print(f"SUPERVISOR: planning {DECISION_QUARTER} investments | LLM: {llm.provider()} / {llm.model_name()}\n")
+def run_all(overrides=None, save=True, quiet=False):
+    """overrides: optional what-if inputs, e.g. {"hike_budget_lakhs": 1300, "ld_budget_lakhs": 200}.
+    save=False runs a what-if without overwriting the official plan in the warehouse."""
+    overrides = overrides or {}
+    trace, run_id = agent_core.Trace(quiet), datetime.now().strftime("%Y%m%d-%H%M%S")
+    if not quiet:
+        print(f"SUPERVISOR: planning {DECISION_QUARTER} investments | LLM: {llm.provider()} / {llm.model_name()}\n")
 
     t = time.time()
     trace.log(AGENT, "Plan: delegate to 3 specialist agents", "planner",
               "compensation -> sourcing (needs hikes) -> competency -> portfolio check", t)
-    comp = compensation.run(trace)
+    comp = compensation.run(trace, overrides)
     hikes = {i["item"]: i["hike_pct"] for i in comp["items"]}
     t = time.time()
     trace.log(AGENT, "Hand-off: hikes to sourcing agent", "shared context", json.dumps(hikes), t)
     src = sourcing.run(trace, {"hike_pct_by_family": hikes})
-    skl = competency.run(trace)
+    skl = competency.run(trace, overrides)
 
     t = time.time()
     p = portfolio_facts(comp, src, skl)
@@ -101,8 +105,11 @@ def run_all():
              "rule_findings": [f["message"] for f in findings]}
     memo = agent_core.write_memo(AGENT, EXEC_DECISION, facts, evidence, template_memo(p, comp, src, skl), trace)
 
-    # ---- save everything to the warehouse (the dashboard reads these tables)
     results = (comp, src, skl)
+    if not save:
+        return {"portfolio": p, "compensation": comp, "sourcing": src, "competency": skl, "findings": findings}
+
+    # ---- save everything to the warehouse (the dashboard reads these tables)
     for r in results:
         for name, df in r["tables"].items():
             db.save(df.assign(run_id=run_id), name)

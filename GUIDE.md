@@ -65,6 +65,20 @@ flowchart LR
     classDef s fill:#dbeafb,stroke:#257de0;
 ```
 
+**Two kinds of agents work together:**
+
+| | Planning agents (`poc/agents/`) | Decision agent (`poc/decision_agent.py`) |
+|---|---|---|
+| What it is | Supervisor + 3 specialists that prepare the quarter's plan | The agent the CFO **talks to** (dashboard page "🤖 Ask the decision agent", or `python chat.py`) |
+| How it decides what to do | A fixed, auditable plan (plan-and-execute) | **The LLM chooses which tools to call**, in what order, until it can answer (function calling / ReAct) |
+| Example | "Prepare Q1 FY27 investments" → full plan, memos, dashboard | "Should we cut QA hikes to 1%?" → plan data → simulation → policy search → **Decision: reject** |
+| Needs an LLM? | No (runs offline with fallbacks); better with one | **Yes**: the LLM is its brain |
+
+The decision agent has 8 tools: `get_current_plan`, `simulate_salary_hike`, `simulate_outsourcing`,
+`simulate_training_spend`, `rerun_plan_with_budget` (re-runs all planning agents with a new budget),
+`search_documents`, `check_policy_rules`, `get_quarterly_trends`. Its final answer is checked by the
+guardrails: every number must appear in a tool result. If not, it must rewrite.
+
 **Every specialist agent follows the same 6-step loop.** Learn it once and you understand all three:
 
 ```
@@ -357,12 +371,24 @@ pay back within 4 quarters.
 **Honesty point:** in *offline* mode, answers come straight from the documents, so hallucination is
 trivially 0. The KPIs become meaningful once a real LLM is on, which is next.
 
-### 14:30–15:30: switch on a real LLM and compare
-Follow section 7, re-run `python run_pipeline.py --from 4`, and compare the KPI page before and after.
-Look for `llm_rejected = 1` on the Agent trace page. Each one is a caught hallucination.
+### 14:30–16:00: switch on the LLM and talk to the decision agent
+1. Run `bash setup_llm.sh` (section 7). It takes about 5 minutes the first time.
+2. Run `python chat.py` and ask:
+   - *Should we cut QA & Testing hikes to 1% to save money?*
+   - *The CFO wants to cut the salary budget to 1300 lakhs. What changes and is it wise?*
+   - *Should we outsource 70% of Application Development?*
+   - *Is it worth spending 130 lakhs on Generative AI training?*
+   Watch the 🔧 lines: **the LLM chooses the tools itself**. That's what makes it an agent.
+3. Check its reasoning. For the QA question, the tools show a 1% hike breaks the 2% policy floor, saves
+   only ~₹7 lakh, and adds ~8 leavers, so a good answer is "reject". If a small model gets it wrong, that's
+   a great interview story about why guardrails, tools and human review matter.
+4. Restart the dashboard and use the **🤖 Ask the decision agent** page. Open *"How the agent worked this
+   out"* under each answer to see every tool call and its result.
+5. Optional: re-run `python run_pipeline.py --from 4` so the planning agents also use the LLM. Then look for
+   `llm_rejected = 1` on the Agent trace page: each one is a caught hallucination.
 
-### 15:30–16:30: dashboard tour (`dashboard/app.py`)
-Practise presenting to a CFO: **Portfolio overview** → **Salary hikes & bands** (what-if slider,
+### 16:00–16:30: dashboard tour (`dashboard/app.py`)
+Practise presenting to a CFO: start with **Ask the decision agent** (live question), then **Portfolio overview** → **Salary hikes & bands** (what-if slider,
 bands tab) → **Insource vs outsource** (cost vs quality charts) → **Competency** (strategy
 comparison) → **Quarterly trends** (the Q-o-Q history the agents learned from) → **Rules** →
 **Agent trace** → **Ask the documents** → **Quality KPIs**.
@@ -382,18 +408,24 @@ comparison) → **Quarterly trends** (the Q-o-Q history the agents learned from)
 
 ## 7. Switching on a real LLM
 
-Edit `.env` (copy it from `.env.example` if missing). Pick one:
+Pick one:
 
-**A. Ollama: free, local, private (recommended for learning)**
-1. Install from https://ollama.com (Mac/Windows installer). On Linux or Codespaces, use the install
-   command shown on that site.
-2. Run `ollama pull llama3.2:3b` (about 2 GB). On a slow machine, try a smaller model such as `qwen2.5:1.5b`.
-3. In `.env`: `LLM_PROVIDER=ollama`
-4. Run `python run_pipeline.py --from 4`. Expect a few minutes on CPU: there are ~20 LLM calls.
+**A. Ollama: free, local, private, one command (recommended to start)**
+In the Codespace terminal, from the project folder:
+```bash
+bash setup_llm.sh
+```
+It installs Ollama, starts it, downloads `qwen2.5:3b` (~2 GB, a small model that is good at calling
+tools), creates a `finance-agent` model with a bigger context window, and switches `.env` to use it.
+- **Speed:** it runs on CPU, so expect **about 1–2 minutes per question** to the decision agent.
+  That's fine for learning; use option B for snappy demos.
+- **After a Codespace restart**, start the LLM again with `nohup ollama serve > /tmp/ollama.log 2>&1 &`
+- On your own laptop, install Ollama from https://ollama.com first, then run the same script.
 
-**B. A free hosted API (faster, needs a sign-up)**
-Any OpenAI-compatible provider works, e.g. Groq or OpenRouter (check current free tiers and model
-names in their consoles). In `.env`:
+**B. A free hosted API (fast: a few seconds per answer; needs a sign-up)**
+Any OpenAI-compatible provider works, e.g. Groq, OpenRouter, or your Azure OpenAI deployment (check
+current free tiers in their consoles). **Pick a model that supports "tool use" / "function calling"**:
+the decision agent needs it. In `.env`:
 ```
 LLM_PROVIDER=openai
 OPENAI_BASE_URL=https://api.groq.com/openai/v1
@@ -437,8 +469,19 @@ numbers (SQL, XGBoost, optimisers, rules). Every LLM output is verified.
 Each agent has a goal, uses tools, keeps a trace, checks its own work and changes course (re-plans on
 a BLOCK rule, rewrites a memo that fails guardrails). Multi-agent because the three decisions need
 different data, models and rules. Separate specialists stay simple and testable, and the supervisor
-handles dependencies (hikes → sourcing cost) and the portfolio-level check. I chose plan-and-execute
-over fully autonomous agents because finance needs repeatable, auditable runs.
+handles dependencies (hikes → sourcing cost) and the portfolio-level check.
+
+**Q: Is it autonomous, or a fixed workflow?**
+Both, deliberately. The quarterly **planning** agents follow a fixed plan, because finance needs a
+repeatable, auditable plan. The **decision agent** the CFO talks to is autonomous: the LLM picks from 8
+tools via function calling, loops until it can answer, and can even re-run the planning agents with a
+new budget. Autonomy where flexibility helps, fixed process where auditability matters, and guardrails on both.
+
+**Q: How does function calling work?**
+I send the LLM the conversation plus a JSON schema for each tool (name, description, parameters). Instead
+of answering, it can reply "call simulate_salary_hike with role_family=QA & Testing, hike_pct=1". My
+code runs the function and sends the result back as a `tool` message, and the LLM continues. This repeats
+until it answers (max 8 steps). The same API works with Ollama, Groq, OpenAI and Azure OpenAI.
 
 **Q: How do you prevent hallucinations?**
 Four layers: (1) RAG: answer only from retrieved chunks; (2) citations, validated against the chunks
