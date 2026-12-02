@@ -14,6 +14,10 @@ questions with a cited decision.**
 
 ![Portfolio overview](docs/images/portfolio.png)
 
+**Ask it a question → it calls tools, checks policy, and decides (running on a free local LLM):**
+
+![Decision agent answering](docs/images/decision-agent.png)
+
 ---
 
 ## The problem
@@ -66,7 +70,7 @@ This PoC tackles three questions from that brief:
 | Retrieval Hit@3: vector-only → hybrid search | **0.81 → 0.94** |
 | Attrition model (unseen quarter) | AUC **0.77**, recall 0.54, precision 0.46 |
 | Sourcing-quality model / training-return model | R² **0.96** / **0.91** |
-| Guardrail test: injected hallucinations caught | Invented numbers and fake citations rejected; agent rewrote or fell back |
+| Guardrails on a small local LLM (3B) | Caught skipped tool calls, invented numbers, fake citations and a policy-breaking "approve"; agent corrected itself to a verified decision |
 
 ## Screenshots
 
@@ -76,9 +80,9 @@ This PoC tackles three questions from that brief:
 | **Competency: 3 strategies × 300 simulated futures** | **Quarter-on-quarter trends** |
 | ![Competency strategies](docs/images/competency-strategies.png) | ![Trends](docs/images/trends.png) |
 
-| **Ask the decision agent (chat + tool calling)** | **Quality KPIs (Foundry-style evaluation)** |
-|---|---|
-| ![Decision agent](docs/images/decision-agent.png) | ![Quality KPIs](docs/images/quality-kpis.png) |
+**Quality KPIs (Foundry-style evaluation)**
+
+![Quality KPIs](docs/images/quality-kpis.png)
 
 **Agent trace: every step of the multi-agent run is logged and auditable**
 
